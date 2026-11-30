@@ -7,6 +7,7 @@ use App\Models\Uji;
 use App\Models\UjiSoal;
 use App\Models\MataPelajaran;
 use App\Traits\AuthorizesSbaAccess;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -77,6 +78,59 @@ class SbaController extends Controller
 
         $unique = array_values(array_unique($parts));
         return !empty($unique) ? $unique : null;
+    }
+
+    /**
+     * Helper Private: Bangun query dasar Uji sesuai permission & parameter filter aktif
+     */
+    private function buildFilteredUjiQuery(Request $request)
+    {
+        $canViewAll = auth()->user()->can('sba.view_all');
+        $currentUserId = (string) auth()->id();
+
+        if ($canViewAll) {
+            if ($request->has('user_id')) {
+                $rawAuthor = (string) $request->input('user_id', '');
+                $selectedAuthorId = ($rawAuthor === '' || $rawAuthor === 'all') ? 'all' : $rawAuthor;
+            } else {
+                $selectedAuthorId = $currentUserId;
+            }
+        } else {
+            $selectedAuthorId = $currentUserId;
+        }
+
+        $query = Uji::with(['author', 'mapel']);
+
+        if ($request->filled('search')) {
+            $search = $request->search;
+            $query->where(function ($q) use ($search) {
+                $q->where('kode_uji', 'like', "%{$search}%")
+                    ->orWhere('judul', 'like', "%{$search}%")
+                    ->orWhere('deskripsi', 'like', "%{$search}%");
+            });
+        }
+
+        if ($request->filled('kategori_uji')) {
+            $query->where('kategori_uji', $request->kategori_uji);
+        }
+
+        if ($request->filled('id_mapel')) {
+            if ($request->id_mapel === 'none') {
+                $query->whereNull('id_mapel');
+            } else {
+                $query->where('id_mapel', $request->id_mapel);
+            }
+        }
+
+        if ($canViewAll) {
+            if ($selectedAuthorId !== '' && $selectedAuthorId !== 'all') {
+                $query->where('user_id', $selectedAuthorId);
+            }
+        } else {
+            $query->where('user_id', $currentUserId);
+        }
+
+        return [$query, $canViewAll, $selectedAuthorId];
     }
 
     /**
@@ -280,8 +334,8 @@ class SbaController extends Controller
 
     public function index(Request $request)
     {
-        $canViewAll = auth()->user()->can('sba.view_all');
         $currentUserId = (string) auth()->id();
+        [$query, $canViewAll, $selectedAuthorId] = $this->buildFilteredUjiQuery($request);
 
         if ($canViewAll) {
             $authorIds = Uji::select('user_id')->distinct()->pluck('user_id')->toArray();
@@ -291,51 +345,14 @@ class SbaController extends Controller
             $authors = \App\Models\User::whereIn('id', $authorIds)
                 ->orderBy('name')
                 ->get(['id', 'name']);
-
-            if ($request->has('user_id')) {
-                $rawAuthor = (string) $request->input('user_id', '');
-                $selectedAuthorId = ($rawAuthor === '' || $rawAuthor === 'all') ? 'all' : $rawAuthor;
-            } else {
-                $selectedAuthorId = $currentUserId;
-            }
         } else {
             $authors = collect();
-            $selectedAuthorId = $currentUserId;
         }
 
         $mapels = $this->getActiveMapels();
 
-        $query = Uji::with(['author', 'mapel', 'soals'])
+        $query->with(['soals'])
             ->withCount(['hasils', 'hasilsSelesai']);
-
-        if ($request->filled('search')) {
-            $search = $request->search;
-            $query->where(function ($q) use ($search) {
-                $q->where('kode_uji', 'like', "%{$search}%")
-                    ->orWhere('judul', 'like', "%{$search}%")
-                    ->orWhere('deskripsi', 'like', "%{$search}%");
-            });
-        }
-
-        if ($request->filled('kategori_uji')) {
-            $query->where('kategori_uji', $request->kategori_uji);
-        }
-
-        if ($request->filled('id_mapel')) {
-            if ($request->id_mapel === 'none') {
-                $query->whereNull('id_mapel');
-            } else {
-                $query->where('id_mapel', $request->id_mapel);
-            }
-        }
-
-        if ($canViewAll) {
-            if ($selectedAuthorId !== '' && $selectedAuthorId !== 'all') {
-                $query->where('user_id', $selectedAuthorId);
-            }
-        } else {
-            $query->where('user_id', $currentUserId);
-        }
 
         $sortBy = $request->get('sort_by', 'id');
         $sortOrder = $request->get('sort_order', 'desc');
@@ -351,6 +368,247 @@ class SbaController extends Controller
         $ujis = $query->paginate($perPage)->withQueryString();
 
         return view('sba.index', compact('ujis', 'authors', 'mapels', 'canViewAll', 'selectedAuthorId'));
+    }
+
+    /**
+     * Export Jadwal Uji SBA (PDF DomPDF atau Excel .xlsx) - Otomatis Sort by Date & Time ASC
+     */
+    public function exportJadwal(Request $request)
+    {
+        $format = strtolower(trim((string) $request->query('format', 'pdf')));
+        if (!in_array($format, ['pdf', 'excel'], true)) {
+            $format = 'pdf';
+        }
+
+        [$query, $canViewAll, $selectedAuthorId] = $this->buildFilteredUjiQuery($request);
+
+        // Urutkan kronologis berdasarkan Tanggal & Jam Mulai (jadwal fleksibel/null diletakkan di akhir)
+        $ujis = $query
+            ->orderByRaw('CASE WHEN waktu_mulai IS NULL THEN 1 ELSE 0 END ASC')
+            ->orderBy('waktu_mulai', 'asc')
+            ->orderBy('waktu_selesai', 'asc')
+            ->orderBy('id', 'asc')
+            ->get();
+
+        $kelasMap = DB::table('kelas')
+            ->orderBy('nama_kelas')
+            ->pluck('nama_kelas', 'id_kelas')
+            ->toArray();
+
+        $rows = [];
+        foreach ($ujis as $uji) {
+            $mulaiId = $uji->waktu_mulai ? $uji->waktu_mulai->copy()->locale('id') : null;
+            $selesaiId = $uji->waktu_selesai ? $uji->waktu_selesai->copy()->locale('id') : null;
+            $isBedaHari = $mulaiId && $selesaiId && !$mulaiId->isSameDay($selesaiId);
+
+            if ($mulaiId) {
+                $hariLabel = $isBedaHari
+                    ? $mulaiId->translatedFormat('l') . ' - ' . $selesaiId->translatedFormat('l')
+                    : $mulaiId->translatedFormat('l');
+
+                $tanggalLabel = $isBedaHari
+                    ? $mulaiId->translatedFormat('d M Y') . ' - ' . $selesaiId->translatedFormat('d M Y')
+                    : $mulaiId->translatedFormat('d M Y');
+            } else {
+                $hariLabel = 'Fleksibel';
+                $tanggalLabel = 'Tanpa Jadwal';
+            }
+
+            if ($uji->waktu_mulai && $uji->waktu_selesai) {
+                $jamLabel = $uji->waktu_mulai->format('H:i') . ' - ' . $uji->waktu_selesai->format('H:i') . ' WIB';
+            } elseif ($uji->waktu_mulai) {
+                $jamLabel = 'Mulai ' . $uji->waktu_mulai->format('H:i') . ' WIB';
+            } else {
+                $jamLabel = '-';
+            }
+
+            if ($uji->buka_untuk_umum) {
+                $sasaranKelas = 'Terbuka untuk Umum';
+            } elseif (is_array($uji->kelas_ids) && count($uji->kelas_ids) > 0) {
+                $namaKelasList = [];
+                foreach ($uji->kelas_ids as $kId) {
+                    if (isset($kelasMap[$kId])) {
+                        $namaKelasList[] = $kelasMap[$kId];
+                    }
+                }
+                natcasesort($namaKelasList);
+                $sasaranKelas = count($namaKelasList) > 0 ? implode(', ', $namaKelasList) : '-';
+            } else {
+                $sasaranKelas = '-';
+            }
+
+            $rows[] = [
+                'kode_uji'         => strtoupper((string) $uji->kode_uji),
+                'hari_label'       => $hariLabel,
+                'tanggal_label'    => $tanggalLabel,
+                'tgl_mulai_raw'    => $uji->waktu_mulai ? $uji->waktu_mulai->format('Y-m-d') : '',
+                'tgl_selesai_raw'  => $uji->waktu_selesai ? $uji->waktu_selesai->format('Y-m-d') : '',
+                'jam_mulai_raw'    => $uji->waktu_mulai ? $uji->waktu_mulai->format('H:i') : '',
+                'jam_selesai_raw'  => $uji->waktu_selesai ? $uji->waktu_selesai->format('H:i') : '',
+                'jam_label'        => $jamLabel,
+                'durasi_menit'     => (int) $uji->durasi_menit,
+                'durasi_label'     => $uji->durasi_menit > 0 ? $uji->durasi_menit . ' Menit' : 'Tanpa Batas',
+                'kategori_uji'     => $uji->kategori_uji ?? 'Umum',
+                'nama_mapel'       => $uji->mapel ? $uji->mapel->nama_mapel : 'Umum / Tanpa Mapel',
+                'judul'            => $uji->judul,
+                'sasaran_kelas'    => $sasaranKelas,
+                'author_name'      => $uji->author->name ?? 'Administrator',
+                'status_raw'       => $uji->status ?? 'draft',
+                'status_label'     => ucfirst((string) ($uji->status ?? 'draft')),
+            ];
+        }
+
+        // Bangun ringkasan filter aktif untuk header dokumen
+        $filterParts = [];
+        if ($request->filled('kategori_uji')) {
+            $filterParts[] = 'Kategori: ' . $request->kategori_uji;
+        }
+        if ($request->filled('id_mapel')) {
+            if ($request->id_mapel === 'none') {
+                $filterParts[] = 'Mapel: Tanpa Mapel (Umum)';
+            } else {
+                $mapelObj = MataPelajaran::find($request->id_mapel);
+                if ($mapelObj) {
+                    $filterParts[] = 'Mapel: ' . $mapelObj->nama_mapel;
+                }
+            }
+        }
+        if ($canViewAll) {
+            if ($selectedAuthorId === 'all') {
+                $filterParts[] = 'Author: Semua Guru';
+            } elseif ($selectedAuthorId !== '') {
+                $authorObj = \App\Models\User::find($selectedAuthorId);
+                if ($authorObj) {
+                    $filterParts[] = 'Author: ' . $authorObj->name;
+                }
+            }
+        }
+        if ($request->filled('search')) {
+            $filterParts[] = 'Pencarian: "' . $request->search . '"';
+        }
+
+        $filterSummary = count($filterParts) > 0
+            ? implode('  |  ', $filterParts)
+            : 'Semua Jadwal Asesmen';
+
+        $printedAt = now()->locale('id')->translatedFormat('d F Y, H:i');
+        $timestampFile = date('Ymd_His');
+
+        if ($format === 'excel') {
+            $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+            $sheet = $spreadsheet->getActiveSheet();
+            $sheet->setTitle('Jadwal Uji SBA');
+
+            $sheet->setCellValue('A1', 'JADWAL PELAKSANAAN SMART BASED ASSESSMENT (SBA)');
+            $sheet->mergeCells('A1:N1');
+            $sheet->getStyle('A1')->applyFromArray([
+                'font' => ['bold' => true, 'size' => 13, 'color' => ['rgb' => '0F172A']],
+                'alignment' => ['horizontal' => \PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_LEFT],
+            ]);
+
+            $sheet->setCellValue('A2', $filterSummary . '  |  Dicetak: ' . $printedAt . ' WIB');
+            $sheet->mergeCells('A2:N2');
+            $sheet->getStyle('A2')->applyFromArray([
+                'font' => ['italic' => true, 'size' => 10, 'color' => ['rgb' => '475569']],
+            ]);
+
+            $headers = [
+                'No',
+                'Hari',
+                'Tanggal Mulai',
+                'Tanggal Selesai',
+                'Jam Mulai',
+                'Jam Selesai',
+                'Durasi (Menit)',
+                'Kode Uji',
+                'Kategori',
+                'Mata Pelajaran',
+                'Judul Asesmen',
+                'Sasaran Peserta / Kelas',
+                'Pembuat Soal',
+                'Status',
+            ];
+
+            $sheet->fromArray($headers, null, 'A4');
+            $sheet->getStyle('A4:N4')->applyFromArray([
+                'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+                'fill' => [
+                    'fillType'   => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID,
+                    'startColor' => ['rgb' => '1E293B'],
+                ],
+                'alignment' => [
+                    'horizontal' => \PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER,
+                    'vertical'   => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER,
+                ],
+            ]);
+            $sheet->getRowDimension(4)->setRowHeight(24);
+
+            $excelRows = [];
+            foreach ($rows as $idx => $item) {
+                $excelRows[] = [
+                    $idx + 1,
+                    $item['hari_label'],
+                    $item['tgl_mulai_raw'] ?: '-',
+                    $item['tgl_selesai_raw'] ?: '-',
+                    $item['jam_mulai_raw'] ?: '-',
+                    $item['jam_selesai_raw'] ?: '-',
+                    $item['durasi_menit'] > 0 ? $item['durasi_menit'] : 'Tanpa Batas',
+                    $item['kode_uji'],
+                    $item['kategori_uji'],
+                    $item['nama_mapel'],
+                    $item['judul'],
+                    $item['sasaran_kelas'],
+                    $item['author_name'],
+                    $item['status_label'],
+                ];
+            }
+
+            if (!empty($excelRows)) {
+                $sheet->fromArray($excelRows, null, 'A5');
+                $lastDataRow = 4 + count($excelRows);
+
+                $sheet->getStyle("A4:N{$lastDataRow}")->applyFromArray([
+                    'borders' => [
+                        'allBorders' => [
+                            'borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN,
+                            'color'       => ['rgb' => 'CBD5E1'],
+                        ],
+                    ],
+                    'alignment' => [
+                        'vertical' => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER,
+                    ],
+                ]);
+
+                $sheet->getStyle("A5:A{$lastDataRow}")->getAlignment()->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER);
+                $sheet->getStyle("C5:I{$lastDataRow}")->getAlignment()->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER);
+                $sheet->getStyle("N5:N{$lastDataRow}")->getAlignment()->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER);
+                $sheet->getStyle("H5:H{$lastDataRow}")->getFont()->setBold(true);
+                $sheet->setAutoFilter("A4:N{$lastDataRow}");
+            }
+
+            $sheet->freezePane('A5');
+
+            for ($colIdx = 1; $colIdx <= count($headers); $colIdx++) {
+                $colLetter = Coordinate::stringFromColumnIndex($colIdx);
+                $sheet->getColumnDimension($colLetter)->setAutoSize(true);
+            }
+
+            $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
+            $fileName = "Jadwal_Uji_SBA_{$timestampFile}.xlsx";
+
+            return response()->streamDownload(function () use ($writer) {
+                $writer->save('php://output');
+            }, $fileName, [
+                'Content-Type'  => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'Cache-Control' => 'max-age=0',
+            ]);
+        }
+
+        // Format PDF (DomPDF A4 Landscape) -> view di resources/views/sba/exports/export_jadwal_pdf.blade.php
+        $pdf = Pdf::loadView('sba.exports.export_jadwal_pdf', compact('rows', 'filterSummary', 'printedAt'))
+            ->setPaper('a4', 'landscape');
+
+        return $pdf->download("Jadwal_Uji_SBA_{$timestampFile}.pdf");
     }
 
     public function create()

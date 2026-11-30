@@ -44,6 +44,13 @@
             border-radius: 6px;
             display: inline-block;
         }
+        #dropdownExportJadwal:hover,
+        #dropdownExportJadwal:focus,
+        #dropdownExportJadwal.show {
+            background-color: #ffffff !important;
+            color: #344767 !important;
+            border-color: #ffffff !important;
+        }
     </style>
 
     <div class="container-fluid py-4 px-4">
@@ -53,12 +60,21 @@
                     
                     {{-- 1. HEADER UTAMA BANNER --}}
                     <div class="card-header p-0 position-relative mt-n4 mx-3 z-index-2">
-                        <div class="bg-gradient-primary shadow-primary border-radius-lg pt-4 pb-3 overflow-hidden position-relative">
-                            <div class="position-absolute top-0 end-0 opacity-1 pe-3 pt-3">
+                        <div class="bg-gradient-primary shadow-primary border-radius-lg pt-4 pb-3 position-relative">
+                            <div class="position-absolute top-0 end-0 opacity-1 pe-3 pt-3" style="pointer-events: none;">
                                 <i class="fas fa-laptop-code text-white" style="font-size: 8rem;"></i>
                             </div>
 
-                            <div class="d-flex justify-content-between align-items-center position-relative z-index-1 px-3">
+                            @php
+                                $exportQueryBase = array_filter([
+                                    'kategori_uji' => request('kategori_uji'),
+                                    'id_mapel'     => request('id_mapel'),
+                                    'user_id'      => request('user_id'),
+                                    'search'       => request('search'),
+                                ], fn($v) => $v !== null && $v !== '');
+                            @endphp
+
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 position-relative z-index-2 px-3">
                                 <div>
                                     <h6 class="text-white text-capitalize mb-0">
                                         <i class="fas fa-list me-2"></i> Daftar Ujian SBA
@@ -67,7 +83,34 @@
                                         Kelola daftar ujian, pencarian data, pengaturan waktu, dan soal untuk siswa.
                                     </p>
                                 </div>
-                                <div>
+                                <div class="d-flex align-items-center gap-2">
+                                    {{-- Dropdown Export Jadwal (PDF & Excel) --}}
+                                    <div class="dropdown">
+                                        <button class="btn btn-outline-white mb-0 shadow-sm dropdown-toggle" 
+                                                type="button" 
+                                                id="dropdownExportJadwal" 
+                                                data-bs-toggle="dropdown" 
+                                                aria-expanded="false">
+                                            <i class="fas fa-calendar-check me-2"></i> Export Jadwal
+                                        </button>
+                                        <ul class="dropdown-menu dropdown-menu-end shadow border-0" aria-labelledby="dropdownExportJadwal">
+                                            <li>
+                                                <a class="dropdown-item d-flex align-items-center gap-2 py-2" 
+                                                href="{{ route('sba.export_jadwal', array_merge($exportQueryBase, ['format' => 'pdf'])) }}">
+                                                    <i class="fas fa-file-pdf text-danger"></i>
+                                                    <span>Export PDF (Sesuai Filter)</span>
+                                                </a>
+                                            </li>
+                                            <li>
+                                                <a class="dropdown-item d-flex align-items-center gap-2 py-2" 
+                                                href="{{ route('sba.export_jadwal', array_merge($exportQueryBase, ['format' => 'excel'])) }}">
+                                                    <i class="fas fa-file-excel text-success"></i>
+                                                    <span>Export Excel (Sesuai Filter)</span>
+                                                </a>
+                                            </li>
+                                        </ul>
+                                    </div>
+
                                     <a href="{{ route('sba.create') }}" class="btn btn-white text-primary mb-0 shadow-sm">
                                         <i class="fas fa-plus me-2"></i> Buat Ujian Baru
                                     </a>
@@ -222,39 +265,45 @@
                             <table class="table align-items-center justify-content-center mb-0 border">
                                 <thead class="bg-light">
                                     <tr>
-                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-start ps-3" width="5%">No</th>
+                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-start ps-3" width="4%">No</th>
                                         
-                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-start ps-3" width="13%">
+                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-start ps-3" width="11%">
                                             <a href="{{ getSortUrl('kode_uji') }}" class="sort-header">
                                                 Kode Uji {!! getSortIcon('kode_uji') !!}
                                             </a>
                                         </th>
+
+                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-start ps-3" width="14%">
+                                            <a href="{{ getSortUrl('waktu_mulai') }}" class="sort-header">
+                                                Hari / Tanggal {!! getSortIcon('waktu_mulai') !!}
+                                            </a>
+                                        </th>
                                         
-                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-start ps-3" width="24%">
+                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-start ps-3" width="21%">
                                             <a href="{{ getSortUrl('judul') }}" class="sort-header">
                                                 Judul / Deskripsi {!! getSortIcon('judul') !!}
                                             </a>
                                         </th>
                                         
-                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-start ps-3" width="19%">
+                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-start ps-3" width="17%">
                                             <a href="{{ getSortUrl('id_mapel') }}" class="sort-header">
                                                 Mapel - Kategori / Author {!! getSortIcon('id_mapel') !!}
                                             </a>
                                         </th>
                                         
-                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-start ps-3" width="16%">
+                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-start ps-3" width="12%">
                                             <a href="{{ getSortUrl('waktu_mulai') }}" class="sort-header">
                                                 Waktu / Durasi {!! getSortIcon('waktu_mulai') !!}
                                             </a>
                                         </th>
                                         
-                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-center" width="11%">
+                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-center" width="10%">
                                             <a href="{{ getSortUrl('status') }}" class="sort-header justify-content-center">
                                                 Status / Hasil {!! getSortIcon('status') !!}
                                             </a>
                                         </th>
                                         
-                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-center" width="12%">Aksi</th>
+                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 text-center" width="11%">Aksi</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -263,6 +312,10 @@
                                         $jumlahPerluDinilai = $uji->butuhPenilaianManual() ? ($uji->hasils_selesai_count ?? 0) : 0;
                                         $namaMapel = $uji->mapel ? $uji->mapel->nama_mapel : 'Umum / Tanpa Mapel';
                                         $kategoriLabel = $uji->kategori_uji ?? 'Umum';
+
+                                        $mulaiId = $uji->waktu_mulai ? $uji->waktu_mulai->copy()->locale('id') : null;
+                                        $selesaiId = $uji->waktu_selesai ? $uji->waktu_selesai->copy()->locale('id') : null;
+                                        $isBedaHari = $mulaiId && $selesaiId && !$mulaiId->isSameDay($selesaiId);
                                     @endphp
                                     <tr>
                                         {{-- NO --}}
@@ -277,7 +330,32 @@
                                             </span>
                                         </td>
 
-                                        {{-- 2. JUDUL / DESKRIPSI (20 Char + ...) --}}
+                                        {{-- 2. HARI / TANGGAL (AUTO GENERATE HARI DARI TANGGAL) --}}
+                                        <td class="text-start ps-3 align-middle">
+                                            @if($mulaiId)
+                                                <div class="d-flex flex-column">
+                                                    <span class="font-weight-bold text-dark text-xs">
+                                                        <i class="far fa-calendar-alt text-primary me-1"></i>
+                                                        @if($isBedaHari)
+                                                            {{ $mulaiId->translatedFormat('l') }} - {{ $selesaiId->translatedFormat('l') }}
+                                                        @else
+                                                            {{ $mulaiId->translatedFormat('l') }}
+                                                        @endif
+                                                    </span>
+                                                    <span class="text-xs text-secondary mt-1">
+                                                        @if($isBedaHari)
+                                                            {{ $mulaiId->translatedFormat('d M Y') }} - {{ $selesaiId->translatedFormat('d M Y') }}
+                                                        @else
+                                                            {{ $mulaiId->translatedFormat('d M Y') }}
+                                                        @endif
+                                                    </span>
+                                                </div>
+                                            @else
+                                                <span class="text-xs text-muted fst-italic">Fleksibel</span>
+                                            @endif
+                                        </td>
+
+                                        {{-- 3. JUDUL / DESKRIPSI (20 Char + ...) --}}
                                         <td class="text-start ps-3 align-middle">
                                             <h6 class="mb-0 text-sm font-weight-bold text-dark">{{ $uji->judul }}</h6>
                                             <p class="text-xs text-secondary mb-0">
@@ -289,7 +367,7 @@
                                             </p>
                                         </td>
 
-                                        {{-- 3. MAPEL - KATEGORI & AUTHOR --}}
+                                        {{-- 4. MAPEL - KATEGORI & AUTHOR --}}
                                         <td class="text-start ps-3 align-middle">
                                             <div class="d-flex flex-column">
                                                 <span class="text-xs font-weight-bold text-dark mb-1">
@@ -303,23 +381,23 @@
                                             </div>
                                         </td>
 
-                                        {{-- 4. WAKTU / DURASI --}}
+                                        {{-- 5. WAKTU / DURASI --}}
                                         <td class="text-start ps-3 align-middle">
                                             <span class="font-weight-bold text-dark text-xs d-block">
                                                 @if($uji->waktu_mulai && $uji->waktu_selesai)
-                                                    {{ $uji->waktu_mulai->format('d/m/Y H:i') }} - {{ $uji->waktu_selesai->format('d/m/Y H:i') }}
+                                                    {{ $uji->waktu_mulai->format('H:i') }} - {{ $uji->waktu_selesai->format('H:i') }} WIB
                                                 @elseif($uji->waktu_mulai)
-                                                    Mulai: {{ $uji->waktu_mulai->format('d/m/Y H:i') }}
+                                                    Mulai: {{ $uji->waktu_mulai->format('H:i') }} WIB
                                                 @else
-                                                    <span class="text-muted">Fleksibel / Tanpa Jadwal</span>
+                                                    <span class="text-muted">Tanpa Jadwal</span>
                                                 @endif
                                             </span>
                                             <span class="text-xs text-secondary">
-                                                <i class="far fa-clock me-1 text-info"></i> Durasi: <strong>{{ $uji->durasi_menit > 0 ? $uji->durasi_menit . ' Menit' : 'Tanpa Batas' }}</strong>
+                                                <i class="far fa-clock me-1 text-info"></i> <strong>{{ $uji->durasi_menit > 0 ? $uji->durasi_menit . ' Menit' : 'Tanpa Batas' }}</strong>
                                             </span>
                                         </td>
 
-                                        {{-- 5. STATUS / JUMLAH HASIL JAWABAN & PENANDA PERLU DINILAI --}}
+                                        {{-- 6. STATUS / JUMLAH HASIL JAWABAN & PENANDA PERLU DINILAI --}}
                                         <td class="align-middle text-center text-sm">
                                             <div class="d-flex flex-column align-items-center gap-1">
                                                 @if($uji->status == 'published')
@@ -346,7 +424,7 @@
                                             </div>
                                         </td>
 
-                                        {{-- 6. ACTION BUTTONS --}}
+                                        {{-- 7. ACTION BUTTONS --}}
                                         <td class="text-center align-middle">
                                             <div class="d-flex justify-content-center align-items-center">
                                                 {{-- Tombol Copy Link --}}
@@ -384,7 +462,7 @@
                                     </tr>
                                     @empty
                                     <tr>
-                                        <td colspan="7" class="text-center py-5">
+                                        <td colspan="8" class="text-center py-5">
                                             <div class="d-flex flex-column align-items-center">
                                                 <i class="fas fa-search fa-3x text-secondary mb-3 opacity-5"></i>
                                                 <h6 class="text-secondary font-weight-normal">Data ujian tidak ditemukan.</h6>

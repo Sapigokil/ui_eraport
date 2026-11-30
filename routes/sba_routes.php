@@ -24,6 +24,7 @@ Route::middleware(['auth', 'can:sba.menu'])->group(function () {
         // A. DASHBOARD & UTILITY
         // ----------------------------------------------------------------------
         Route::get('/', [SbaController::class, 'index'])->name('index');
+        Route::get('/export-jadwal', [SbaController::class, 'exportJadwal'])->name('export_jadwal');
         Route::get('/get-mapel-by-guru/{guru_id}', [SbaController::class, 'getMapelByGuru'])->name('get-mapel-by-guru');
         Route::get('/check-kode', [SbaController::class, 'checkKode'])->name('check_kode');
 
