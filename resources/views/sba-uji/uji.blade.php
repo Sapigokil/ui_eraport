@@ -6,26 +6,30 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
 
     <script>
-        // Ping server setiap 5 menit (300.000 ms) untuk memperbarui session & token CSRF
-        setInterval(function() {
-            fetch('/ping-csrf', {
-                method: 'GET',
-                headers: {
-                    'X-Requested-With': 'XMLHttpRequest'
-                }
-            })
-            .then(response => response.json())
-            .then(data => {
-                // Jika mereturn token baru, update atribut meta & input _token jika ada
-                if (data.token) {
-                    document.querySelector('meta[name="csrf-token"]').setAttribute('content', data.token);
-                    document.querySelectorAll('input[name="_token"]').forEach(input => {
-                        input.value = data.token;
-                    });
-                }
-            })
-            .catch(err => console.log('Keep-alive ping failed'));
-        }, 5 * 60 * 1000);
+        // Ping server setiap 5 menit + random jitter (0-30 detik) agar 200 browser tidak menembak bersamaan
+        (function scheduleCsrfPing() {
+            const baseIntervalMs = 5 * 60 * 1000;
+            const jitterMs = Math.floor(Math.random() * 30000);
+            setTimeout(function() {
+                fetch('/ping-csrf', {
+                    method: 'GET',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest'
+                    }
+                })
+                .then(response => response.json())
+                .then(data => {
+                    if (data.token) {
+                        document.querySelector('meta[name="csrf-token"]')?.setAttribute('content', data.token);
+                        document.querySelectorAll('input[name="_token"]').forEach(input => {
+                            input.value = data.token;
+                        });
+                    }
+                })
+                .catch(() => {})
+                .finally(scheduleCsrfPing);
+            }, baseIntervalMs + jitterMs);
+        })();
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>SBA Engine - {{ $uji->judul }}</title>
@@ -442,7 +446,10 @@
                         </small>
                     </div>
                 </div>
-                <div class="d-flex align-items-center gap-3">
+                <div class="d-flex align-items-center gap-2 gap-md-3">
+                    <span id="sync-status-badge" class="badge bg-white text-success px-2 py-2 rounded-3 shadow-sm d-none d-sm-inline-flex align-items-center gap-1" style="font-size: 0.75rem;">
+                        <i class="fas fa-cloud-check"></i> <span>Tersimpan</span>
+                    </span>
                     <div class="bg-white text-dark px-3 py-2 rounded-3 shadow-sm fw-bold border">
                         <i class="fas fa-clock text-danger me-2"></i><span id="timer-countdown">--:--:--</span>
                     </div>
@@ -800,30 +807,28 @@
             const secUjian = document.getElementById('section-ujian');
             const btnFullscreen = document.getElementById('btnFullscreen');
             const btnKembaliUjian = document.getElementById('btnKembaliUjian');
+            const syncStatusBadge = document.getElementById('sync-status-badge');
+
+            const simpanEndpointUrl = "{{ route('sba.uji.simpan', $uji->id) }}";
+            const localStorageKey = "sba_ujian_draft_{{ $uji->id }}_{{ $hasil->id }}";
 
             // --- RENDER FORMAT TEKS (B/I/U/SUB/SUP) & RUMUS MATEMATIKA (KATEX) TANPA BENTROK ---
             function buildSafeRichHtmlWithMathTokens(rawText) {
                 const mathTokens = [];
-                // 1. Amankan blok rumus $$...$$ dan $...$ lebih dulu
                 const protectedText = rawText.replace(/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/g, function(match) {
                     const token = `@@MATH_TOKEN_${mathTokens.length}@@`;
                     mathTokens.push(match);
                     return token;
                 });
 
-                // 2. Escape karakter HTML berbahaya di luar rumus
                 let safeHtml = protectedText
                     .replace(/&/g, '&amp;')
                     .replace(/</g, '&lt;')
                     .replace(/>/g, '&gt;');
 
-                // 3. Kembalikan tag format teks yang aman (whitelist)
                 safeHtml = safeHtml.replace(/&lt;(\/?(b|i|u|sub|sup|strong|em))&gt;/gi, '<$1>');
-
-                // 4. Konversi baris baru menjadi <br>
                 safeHtml = safeHtml.replace(/\n/g, '<br>');
 
-                // 5. Kembalikan blok rumus matematika ke posisi semula
                 safeHtml = safeHtml.replace(/@@MATH_TOKEN_(\d+)@@/g, function(_, idx) {
                     return mathTokens[Number(idx)] ?? '';
                 });
@@ -916,9 +921,7 @@
                     if (fallbackVideoEl && fallbackVideoEl.paused) {
                         fallbackVideoEl.play().catch(() => {});
                     }
-                } catch (e) {
-                    // Abaikan jika perangkat membatasi canvas stream
-                }
+                } catch (e) {}
             }
 
             async function requestScreenWakeLock() {
@@ -933,9 +936,7 @@
                             });
                         }
                         return;
-                    } catch (err) {
-                        // Jika ditolak oleh sistem/webview, jalankan fallback video hening
-                    }
+                    } catch (err) {}
                 }
 
                 startFallbackNoSleepVideo();
@@ -968,29 +969,290 @@
                 );
             }
 
-            function lampirkanJawabanEsaiKeFormFinalisasi() {
+            // --- ENGINE AUTO-SAVE: DEBOUNCE, BATCHING & LOCALSTORAGE ---
+            const pendingChangesMap = new Map();
+            let debounceSaveTimer = null;
+            let isFlushingSave = false;
+            const DEBOUNCE_SAVE_DELAY_MS = 1800;
+
+            function setSyncStatus(state) {
+                if (!syncStatusBadge) return;
+                if (state === 'saving') {
+                    syncStatusBadge.className = 'badge bg-white text-warning px-2 py-2 rounded-3 shadow-sm d-none d-sm-inline-flex align-items-center gap-1';
+                    syncStatusBadge.innerHTML = '<i class="fas fa-spinner fa-spin"></i> <span>Menyimpan...</span>';
+                } else if (state === 'offline') {
+                    syncStatusBadge.className = 'badge bg-white text-danger px-2 py-2 rounded-3 shadow-sm d-none d-sm-inline-flex align-items-center gap-1';
+                    syncStatusBadge.innerHTML = '<i class="fas fa-hdd"></i> <span>Tersimpan Lokal</span>';
+                } else {
+                    syncStatusBadge.className = 'badge bg-white text-success px-2 py-2 rounded-3 shadow-sm d-none d-sm-inline-flex align-items-center gap-1';
+                    syncStatusBadge.innerHTML = '<i class="fas fa-check-circle"></i> <span>Tersimpan</span>';
+                }
+            }
+
+            function collectBenarSalahValues(soalId) {
+                const container = document.querySelector(`.bs-statements-container[data-soal-id="${soalId}"]`);
+                if (!container) return null;
+
+                const totalStatements = parseInt(container.dataset.totalStatements || '0', 10);
+                const result = [];
+                let anyAnswered = false;
+
+                for (let i = 0; i < totalStatements; i++) {
+                    const checked = container.querySelector(`input[name="bs_${soalId}_${i}"]:checked`);
+                    if (checked) {
+                        result.push(checked.value);
+                        anyAnswered = true;
+                    } else {
+                        result.push('');
+                    }
+                }
+
+                return anyAnswered ? result : null;
+            }
+
+            function extractSoalStateFromDom(pane) {
+                const sId = String(pane.dataset.soalId);
+                const tipe = pane.dataset.soalTipe;
+                const ragu = pane.querySelector('.check-ragu')?.checked ? 1 : 0;
+                let jawabanVal = null;
+
+                if (tipe === 'benar_salah') {
+                    jawabanVal = collectBenarSalahValues(sId);
+                } else if (tipe === 'pg') {
+                    const r = pane.querySelector('.radio-jawaban:checked');
+                    if (r) jawabanVal = r.value;
+                } else if (tipe === 'pg_kompleks') {
+                    const cb = pane.querySelectorAll('.checkbox-jawaban:checked');
+                    if (cb.length > 0) {
+                        jawabanVal = [];
+                        cb.forEach(b => jawabanVal.push(b.value));
+                    }
+                } else if (tipe === 'esai') {
+                    const es = pane.querySelector('.text-area-esai');
+                    if (es) jawabanVal = es.value;
+                }
+
+                return {
+                    uji_soal_id: Number(sId),
+                    jawaban: jawabanVal,
+                    ragu_ragu: ragu
+                };
+            }
+
+            function buildAllAnswersSnapshot() {
+                const snapshot = [];
+                document.querySelectorAll('.soal-item-pane').forEach(pane => {
+                    const item = extractSoalStateFromDom(pane);
+                    const hasVal = Array.isArray(item.jawaban)
+                        ? item.jawaban.length > 0
+                        : (item.jawaban !== null && String(item.jawaban) !== '');
+                    if (hasVal || item.ragu_ragu === 1) {
+                        snapshot.push(item);
+                    }
+                });
+                return snapshot;
+            }
+
+            function saveDraftToLocalStorage() {
+                try {
+                    const mapObj = {};
+                    document.querySelectorAll('.soal-item-pane').forEach(pane => {
+                        const item = extractSoalStateFromDom(pane);
+                        mapObj[String(item.uji_soal_id)] = item;
+                    });
+                    localStorage.setItem(localStorageKey, JSON.stringify({
+                        updated_at: Date.now(),
+                        answers: mapObj
+                    }));
+                } catch (e) {}
+            }
+
+            function restoreDraftFromLocalStorageIfAny() {
+                try {
+                    const raw = localStorage.getItem(localStorageKey);
+                    if (!raw) return;
+                    const parsed = JSON.parse(raw);
+                    if (!parsed || !parsed.answers || typeof parsed.answers !== 'object') return;
+
+                    let restoredCount = 0;
+
+                    document.querySelectorAll('.soal-item-pane').forEach(pane => {
+                        const sId = String(pane.dataset.soalId);
+                        const saved = parsed.answers[sId];
+                        if (!saved) return;
+
+                        const tipe = pane.dataset.soalTipe;
+                        const currentDom = extractSoalStateFromDom(pane);
+                        const domEmpty = Array.isArray(currentDom.jawaban)
+                            ? currentDom.jawaban.length === 0
+                            : (currentDom.jawaban === null || String(currentDom.jawaban) === '');
+
+                        // Pulihkan jika di DOM masih kosong namun di localStorage sudah ada jawaban
+                        if (domEmpty && saved.jawaban !== null && saved.jawaban !== '') {
+                            if (tipe === 'pg') {
+                                const radio = pane.querySelector(`.radio-jawaban[value="${saved.jawaban}"]`);
+                                if (radio) {
+                                    radio.checked = true;
+                                    pendingChangesMap.set(sId, saved);
+                                    restoredCount++;
+                                }
+                            } else if (tipe === 'pg_kompleks' && Array.isArray(saved.jawaban)) {
+                                saved.jawaban.forEach(val => {
+                                    const chk = pane.querySelector(`.checkbox-jawaban[value="${val}"]`);
+                                    if (chk) chk.checked = true;
+                                });
+                                pendingChangesMap.set(sId, saved);
+                                restoredCount++;
+                            } else if (tipe === 'benar_salah' && Array.isArray(saved.jawaban)) {
+                                saved.jawaban.forEach((choice, idx) => {
+                                    if (choice === 'benar' || choice === 'salah') {
+                                        const rb = pane.querySelector(`input[name="bs_${sId}_${idx}"][value="${choice}"]`);
+                                        if (rb) rb.checked = true;
+                                    }
+                                });
+                                pendingChangesMap.set(sId, saved);
+                                restoredCount++;
+                            } else if (tipe === 'esai' && typeof saved.jawaban === 'string') {
+                                const ta = pane.querySelector('.text-area-esai');
+                                if (ta) {
+                                    ta.value = saved.jawaban;
+                                    pendingChangesMap.set(sId, saved);
+                                    restoredCount++;
+                                }
+                            }
+                        }
+
+                        if (saved.ragu_ragu === 1) {
+                            const raguChk = pane.querySelector('.check-ragu');
+                            if (raguChk && !raguChk.checked) {
+                                raguChk.checked = true;
+                                pendingChangesMap.set(sId, extractSoalStateFromDom(pane));
+                                restoredCount++;
+                            }
+                        }
+                    });
+
+                    if (restoredCount > 0) {
+                        flushPendingChangesToServer(false);
+                    }
+                } catch (e) {}
+            }
+
+            function clearLocalStorageDraft() {
+                try {
+                    localStorage.removeItem(localStorageKey);
+                } catch (e) {}
+            }
+
+            function flushPendingChangesToServer(useKeepalive = false) {
+                if (isLockedGagal || isSubmittingFinal) return;
+
+                if (debounceSaveTimer) {
+                    clearTimeout(debounceSaveTimer);
+                    debounceSaveTimer = null;
+                }
+
+                if (pendingChangesMap.size === 0) {
+                    return;
+                }
+
+                if (isFlushingSave && !useKeepalive) {
+                    debounceSaveTimer = setTimeout(() => flushPendingChangesToServer(false), 600);
+                    return;
+                }
+
+                const batchPayload = Array.from(pendingChangesMap.values());
+                const sentKeys = Array.from(pendingChangesMap.keys());
+                pendingChangesMap.clear();
+                isFlushingSave = true;
+                setSyncStatus('saving');
+
+                fetch(simpanEndpointUrl, {
+                    method: 'POST',
+                    keepalive: useKeepalive,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': getCsrfToken()
+                    },
+                    body: JSON.stringify({
+                        changes: batchPayload
+                    })
+                })
+                .then(res => res.json())
+                .then(data => {
+                    isFlushingSave = false;
+                    if (data && data.status === 'expired') {
+                        submitFinalisasiOtomatis();
+                        return;
+                    }
+                    if (pendingChangesMap.size === 0) {
+                        setSyncStatus('saved');
+                    } else {
+                        flushPendingChangesToServer(false);
+                    }
+                })
+                .catch(() => {
+                    isFlushingSave = false;
+                    // Kembalikan item yang gagal terkirim ke antrean jika belum ditimpa perubahan baru
+                    batchPayload.forEach((item, idx) => {
+                        const key = sentKeys[idx];
+                        if (!pendingChangesMap.has(key)) {
+                            pendingChangesMap.set(key, item);
+                        }
+                    });
+                    setSyncStatus('offline');
+                });
+            }
+
+            function queueSimpanJawaban(soalId, jawabanVal, raguVal, immediate = false) {
+                if (isLockedGagal || isSubmittingFinal) return;
+
+                const key = String(soalId);
+                pendingChangesMap.set(key, {
+                    uji_soal_id: Number(soalId),
+                    jawaban: jawabanVal,
+                    ragu_ragu: raguVal ? 1 : 0
+                });
+
+                saveDraftToLocalStorage();
+                updateGridStatus();
+                setSyncStatus('saving');
+
+                if (immediate) {
+                    flushPendingChangesToServer(false);
+                    return;
+                }
+
+                if (debounceSaveTimer) {
+                    clearTimeout(debounceSaveTimer);
+                }
+                debounceSaveTimer = setTimeout(() => {
+                    flushPendingChangesToServer(false);
+                }, DEBOUNCE_SAVE_DELAY_MS);
+            }
+
+            function lampirkanJawabanKeFormFinalisasi() {
                 const formFinal = document.getElementById('form-finalisasi');
                 if (!formFinal) return;
 
-                formFinal.querySelectorAll('.hidden-esai-final').forEach(el => el.remove());
+                formFinal.querySelectorAll('.hidden-snapshot-final, .hidden-esai-final').forEach(el => el.remove());
 
-                document.querySelectorAll('.text-area-esai').forEach(ta => {
-                    const sId = ta.dataset.soalId;
-                    if (!sId) return;
-                    const hiddenInput = document.createElement('input');
-                    hiddenInput.type = 'hidden';
-                    hiddenInput.name = `jawaban_esai[${sId}]`;
-                    hiddenInput.value = ta.value;
-                    hiddenInput.className = 'hidden-esai-final';
-                    formFinal.appendChild(hiddenInput);
-                });
+                // Lampirkan seluruh jawaban aktif dari DOM agar 100% sinkron meski debounce belum terkirim
+                const snapshotInput = document.createElement('input');
+                snapshotInput.type = 'hidden';
+                snapshotInput.name = 'jawaban_snapshot';
+                snapshotInput.value = JSON.stringify(buildAllAnswersSnapshot());
+                snapshotInput.className = 'hidden-snapshot-final';
+                formFinal.appendChild(snapshotInput);
             }
 
             function submitFinalisasiOtomatis() {
                 if (isSubmittingFinal || isLockedGagal) return;
                 isSubmittingFinal = true;
+                if (debounceSaveTimer) clearTimeout(debounceSaveTimer);
                 releaseScreenWakeLock();
-                lampirkanJawabanEsaiKeFormFinalisasi();
+                lampirkanJawabanKeFormFinalisasi();
+                clearLocalStorageDraft();
                 document.getElementById('form-finalisasi').submit();
             }
 
@@ -1012,7 +1274,7 @@
                 if (isLockedGagal || !supportsFullscreen) return;
                 if (!isSedangFullscreen()) {
                     if (docEl.requestFullscreen) {
-                        docEl.requestFullscreen().catch(err => console.log("Fullscreen restriction:", err));
+                        docEl.requestFullscreen().catch(() => {});
                     } else if (docEl.webkitRequestFullscreen) {
                         docEl.webkitRequestFullscreen();
                     } else if (docEl.msRequestFullscreen) {
@@ -1037,6 +1299,7 @@
                 isUjianDimulai = true;
 
                 renderAllRichTextAndKatex();
+                restoreDraftFromLocalStorageIfAny();
                 requestScreenWakeLock();
                 mulaiTimer();
                 updateGridStatus();
@@ -1058,6 +1321,7 @@
 
             function kunciFormUjian() {
                 isLockedGagal = true;
+                if (debounceSaveTimer) clearTimeout(debounceSaveTimer);
                 releaseScreenWakeLock();
                 document.querySelectorAll('input, button, select, textarea').forEach(el => {
                     if (el.id !== 'btnKeluarPortal') {
@@ -1092,6 +1356,7 @@
                     
                     if (data.status === 'gagal') {
                         kunciFormUjian();
+                        clearLocalStorageDraft();
                         document.getElementById('text-pesan-gagal').innerText = data.message;
                         bsModalPelanggaran.hide();
                         bsModalGagal.show();
@@ -1120,9 +1385,10 @@
                 window.location.href = "{{ route('sba.portal') }}";
             });
 
-            // Aktifkan kembali Wake Lock saat siswa kembali ke halaman ujian (berlaku untuk Open Book maupun Strict Mode)
             document.addEventListener("visibilitychange", function() {
                 if (document.hidden) {
+                    // Kirim sisa antrean jawaban dengan keepalive saat tab disembunyikan/ditutup
+                    flushPendingChangesToServer(true);
                     if (!isOpenBook) {
                         laporkanPelanggaran('pindah_tab');
                     }
@@ -1131,7 +1397,10 @@
                 }
             });
 
-            // Pastikan Wake Lock tetap aktif saat peserta menyentuh layar / mengganti soal
+            window.addEventListener('pagehide', function() {
+                flushPendingChangesToServer(true);
+            });
+
             document.addEventListener('pointerdown', function() {
                 if (isUjianDimulai && (!wakeLockSentinel || wakeLockSentinel.released)) {
                     requestScreenWakeLock();
@@ -1171,11 +1440,13 @@
                     return;
                 }
                 isSubmittingFinal = true;
+                if (debounceSaveTimer) clearTimeout(debounceSaveTimer);
                 releaseScreenWakeLock();
-                lampirkanJawabanEsaiKeFormFinalisasi();
+                lampirkanJawabanKeFormFinalisasi();
+                clearLocalStorageDraft();
             });
 
-            // --- 5. LOGIKA NAVIGASI & PENGECEKAN FULLSCREEN SETIAP GANTI SOAL ---
+            // --- 5. LOGIKA NAVIGASI & FLUSH BATCH SAAT PINDAH SOAL ---
             let currentIndex = 0;
             const totalSoal = {{ count($soals) }};
             const panes = document.querySelectorAll('.soal-item-pane');
@@ -1183,6 +1454,11 @@
 
             function switchSoal(targetIndex) {
                 if (isLockedGagal) return;
+
+                // Segera kirim antrean jawaban soal sebelumnya saat berpindah nomor soal
+                if (pendingChangesMap.size > 0) {
+                    flushPendingChangesToServer(false);
+                }
 
                 if (!isOpenBook && supportsFullscreen && isUjianDimulai && !isSedangFullscreen()) {
                     laporkanPelanggaran('ganti_soal_non_fullscreen');
@@ -1229,59 +1505,12 @@
                 });
             }
 
-            function collectBenarSalahValues(soalId) {
-                const container = document.querySelector(`.bs-statements-container[data-soal-id="${soalId}"]`);
-                if (!container) return null;
-
-                const totalStatements = parseInt(container.dataset.totalStatements || '0', 10);
-                const result = [];
-                let anyAnswered = false;
-
-                for (let i = 0; i < totalStatements; i++) {
-                    const checked = container.querySelector(`input[name="bs_${soalId}_${i}"]:checked`);
-                    if (checked) {
-                        result.push(checked.value);
-                        anyAnswered = true;
-                    } else {
-                        result.push('');
-                    }
-                }
-
-                return anyAnswered ? result : null;
-            }
-
-            function simpanKeServer(soalId, jawabanVal, raguVal) {
-                if (isLockedGagal || isSubmittingFinal) return;
-
-                fetch("{{ route('sba.uji.simpan', $uji->id) }}", {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': getCsrfToken()
-                    },
-                    body: JSON.stringify({
-                        uji_soal_id: soalId,
-                        jawaban: jawabanVal,
-                        ragu_ragu: raguVal ? 1 : 0
-                    })
-                })
-                .then(res => res.json())
-                .then(data => {
-                    if (data && data.status === 'expired') {
-                        submitFinalisasiOtomatis();
-                        return;
-                    }
-                    updateGridStatus();
-                })
-                .catch(() => updateGridStatus());
-            }
-
             document.querySelectorAll('.radio-jawaban').forEach(r => {
                 r.addEventListener('change', function() {
                     highlightRadioSelection();
                     const sId = this.dataset.soalId;
                     const ragu = document.getElementById(`ragu_${sId}`).checked;
-                    simpanKeServer(sId, this.value, ragu);
+                    queueSimpanJawaban(sId, this.value, ragu, false);
                 });
             });
 
@@ -1292,26 +1521,30 @@
                     let vals = [];
                     document.querySelectorAll(`input[name="jawaban_${sId}[]"]:checked`).forEach(b => vals.push(b.value));
                     const ragu = document.getElementById(`ragu_${sId}`).checked;
-                    simpanKeServer(sId, vals, ragu);
+                    queueSimpanJawaban(sId, vals, ragu, false);
                 });
             });
 
             document.querySelectorAll('.radio-bs').forEach(rb => {
                 rb.addEventListener('change', function() {
                     highlightRadioSelection();
-                    updateGridStatus();
                     const sId = this.dataset.soalId;
                     const vals = collectBenarSalahValues(sId);
                     const ragu = document.getElementById(`ragu_${sId}`).checked;
-                    simpanKeServer(sId, vals, ragu);
+                    queueSimpanJawaban(sId, vals, ragu, false);
                 });
             });
 
             document.querySelectorAll('.text-area-esai').forEach(t => {
+                t.addEventListener('input', function() {
+                    const sId = this.dataset.soalId;
+                    const ragu = document.getElementById(`ragu_${sId}`).checked;
+                    queueSimpanJawaban(sId, this.value, ragu, false);
+                });
                 t.addEventListener('blur', function() {
                     const sId = this.dataset.soalId;
                     const ragu = document.getElementById(`ragu_${sId}`).checked;
-                    simpanKeServer(sId, this.value, ragu);
+                    queueSimpanJawaban(sId, this.value, ragu, true);
                 });
             });
 
@@ -1319,21 +1552,8 @@
                 chk.addEventListener('change', function() {
                     const sId = this.dataset.soalId;
                     const pane = this.closest('.soal-item-pane');
-                    const tipe = pane.dataset.soalTipe;
-                    let currentVal = null;
-
-                    if (tipe === 'benar_salah') {
-                        currentVal = collectBenarSalahValues(sId);
-                    } else {
-                        const r = pane.querySelector('.radio-jawaban:checked');
-                        if(r) currentVal = r.value;
-                        const cb = pane.querySelectorAll('.checkbox-jawaban:checked');
-                        if(cb.length > 0) { currentVal = []; cb.forEach(b => currentVal.push(b.value)); }
-                        const es = pane.querySelector('.text-area-esai');
-                        if(es && es.value) currentVal = es.value;
-                    }
-
-                    simpanKeServer(sId, currentVal, this.checked);
+                    const state = extractSoalStateFromDom(pane);
+                    queueSimpanJawaban(sId, state.jawaban, this.checked, false);
                 });
             });
 

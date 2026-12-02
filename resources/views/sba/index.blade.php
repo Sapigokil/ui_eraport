@@ -67,10 +67,12 @@
 
                             @php
                                 $exportQueryBase = array_filter([
-                                    'kategori_uji' => request('kategori_uji'),
-                                    'id_mapel'     => request('id_mapel'),
-                                    'user_id'      => request('user_id'),
-                                    'search'       => request('search'),
+                                    'kategori_uji'   => request('kategori_uji'),
+                                    'id_mapel'       => request('id_mapel'),
+                                    'user_id'        => request('user_id'),
+                                    'tanggal_dari'   => request('tanggal_dari'),
+                                    'tanggal_sampai' => request('tanggal_sampai'),
+                                    'search'         => request('search'),
                                 ], fn($v) => $v !== null && $v !== '');
                             @endphp
 
@@ -200,44 +202,56 @@
                                 </div>
                             @endif
 
+                            {{-- Filter Rentang Tanggal (Default: Semua Tanggal / Kosong) --}}
+                            <div class="{{ $hasViewAll ? 'col-md-3' : 'col-md-3' }}">
+                                <div class="input-group input-group-sm border rounded">
+                                    <span class="input-group-text bg-transparent border-0 pe-1" title="Rentang Tanggal Ujian (Default: Semua Tanggal)">
+                                        <i class="far fa-calendar-alt text-secondary text-xs"></i>
+                                    </span>
+                                    <input type="date" name="tanggal_dari" class="form-control border-0 px-1 text-xs"
+                                           title="Dari Tanggal (Kosong = Semua Tanggal)"
+                                           value="{{ request('tanggal_dari') }}"
+                                           onchange="this.form.submit()">
+                                    <span class="input-group-text bg-transparent border-0 px-1 text-secondary text-xs">s/d</span>
+                                    <input type="date" name="tanggal_sampai" class="form-control border-0 ps-1 pe-2 text-xs"
+                                           title="Sampai Tanggal (Kosong = Semua Tanggal)"
+                                           value="{{ request('tanggal_sampai') }}"
+                                           onchange="this.form.submit()">
+                                </div>
+                            </div>
+
                             {{-- Filter Keysearch --}}
-                            <div class="{{ $hasViewAll ? 'col-md-3' : 'col-md-4' }}">
+                            <div class="{{ $hasViewAll ? 'col-md-2' : 'col-md-2' }}">
                                 <div class="input-group input-group-sm border rounded">
                                     <span class="input-group-text bg-transparent border-0 pe-1">
                                         <i class="fas fa-search text-secondary text-xs"></i>
                                     </span>
                                     <input type="text" name="search" class="form-control border-0 ps-1" 
-                                           placeholder="Cari Kode Uji, Judul, atau Deskripsi..." 
+                                           placeholder="Cari Kode / Judul..." 
                                            value="{{ request('search') }}">
                                 </div>
                             </div>
 
-                            {{-- Tombol Submit & Reset Filter --}}
-                            <div class="col-md-1 d-flex gap-1">
-                                <button type="submit" class="btn btn-sm btn-primary mb-0 w-100 px-2" style="background-color: #6f42c1; border-color: #6f42c1;" title="Cari / Filter">
+                            {{-- Tombol Submit, Reset & Per Page --}}
+                            <div class="{{ $hasViewAll ? 'col-md-1' : 'col-md-2' }} d-flex align-items-center justify-content-end gap-1">
+                                <button type="submit" class="btn btn-sm btn-primary mb-0 px-2" style="background-color: #6f42c1; border-color: #6f42c1;" title="Cari / Filter">
                                     <i class="fas fa-filter"></i>
                                 </button>
-                                @if(request()->hasAny(['search', 'user_id', 'kategori_uji', 'id_mapel', 'per_page', 'sort_by']))
+                                @if(request()->hasAny(['search', 'user_id', 'kategori_uji', 'id_mapel', 'tanggal_dari', 'tanggal_sampai', 'per_page', 'sort_by']))
                                     <a href="{{ route('sba.index') }}" class="btn btn-sm btn-outline-secondary mb-0 px-2" title="Reset Filter">
                                         <i class="fas fa-undo"></i>
                                     </a>
                                 @endif
-                            </div>
-
-                            {{-- Per Page Selector --}}
-                            <div class="col-md-2 text-end">
-                                <div class="d-flex align-items-center justify-content-end gap-1">
-                                    <span class="text-xs text-secondary">Tampil:</span>
-                                    <select name="per_page" class="form-select form-select-sm border px-2 py-1 w-auto" 
-                                            style="padding-right: 1.8rem !important; min-width: 65px;" 
-                                            onchange="this.form.submit()">
-                                        @foreach([10, 25, 50, 100] as $pageOption)
-                                            <option value="{{ $pageOption }}" {{ request('per_page', 10) == $pageOption ? 'selected' : '' }}>
-                                                {{ $pageOption }}
-                                            </option>
-                                        @endforeach
-                                    </select>
-                                </div>
+                                <select name="per_page" class="form-select form-select-sm border px-2 py-1 w-auto" 
+                                        style="padding-right: 1.6rem !important; min-width: 58px;" 
+                                        title="Jumlah data per halaman"
+                                        onchange="this.form.submit()">
+                                    @foreach([10, 25, 50, 100] as $pageOption)
+                                        <option value="{{ $pageOption }}" {{ request('per_page', 10) == $pageOption ? 'selected' : '' }}>
+                                            {{ $pageOption }}
+                                        </option>
+                                    @endforeach
+                                </select>
                             </div>
                         </form>
 
@@ -310,6 +324,8 @@
                                     @forelse($ujis as $index => $uji)
                                     @php
                                         $jumlahPerluDinilai = $uji->butuhPenilaianManual() ? ($uji->hasils_selesai_count ?? 0) : 0;
+                                        $jumlahBerlangsung = $uji->hasils_berlangsung_count ?? 0;
+                                        $jumlahPelanggaran = $uji->hasils_pelanggaran_count ?? 0;
                                         $namaMapel = $uji->mapel ? $uji->mapel->nama_mapel : 'Umum / Tanpa Mapel';
                                         $kategoriLabel = $uji->kategori_uji ?? 'Umum';
 
@@ -397,7 +413,7 @@
                                             </span>
                                         </td>
 
-                                        {{-- 6. STATUS / JUMLAH HASIL JAWABAN & PENANDA PERLU DINILAI --}}
+                                        {{-- 6. STATUS / JUMLAH HASIL JAWABAN, SESI AKTIF, KOREKSI & PELANGGARAN --}}
                                         <td class="align-middle text-center text-sm">
                                             <div class="d-flex flex-column align-items-center gap-1">
                                                 @if($uji->status == 'published')
@@ -413,12 +429,30 @@
                                                     <i class="fas fa-users me-1 text-primary"></i> {{ $uji->hasils_count ?? $uji->hasils()->count() }} Hasil <i class="fas fa-chevron-right text-xxs ms-1 opacity-5"></i>
                                                 </a>
 
+                                                {{-- PENANDA PESERTA SEDANG MENGERJAKAN (BERLANGSUNG) --}}
+                                                @if($jumlahBerlangsung > 0)
+                                                    <a href="{{ route('sba.hasil.index', ['uji_id' => $uji->id, 'status_pengerjaan' => 'berlangsung']) }}" 
+                                                       class="badge bg-info text-white text-xxs font-weight-bold px-2 py-1 text-decoration-none shadow-xs" 
+                                                       title="Klik untuk memantau siswa yang sedang mengerjakan ujian">
+                                                        <i class="fas fa-user-clock me-1"></i> {{ $jumlahBerlangsung }} Berlangsung
+                                                    </a>
+                                                @endif
+
                                                 {{-- PENANDA ANTREAN PENILAIAN MANUAL (ESAI / PG TANPA KUNCI) --}}
                                                 @if($jumlahPerluDinilai > 0)
                                                     <a href="{{ route('sba.hasil.index', ['uji_id' => $uji->id, 'status_pengerjaan' => 'selesai']) }}" 
                                                        class="badge bg-warning text-dark text-xxs font-weight-bold px-2 py-1 text-decoration-none shadow-xs" 
                                                        title="Terdapat soal esai atau PG tanpa kunci yang menunggu penilaian guru">
                                                         <i class="fas fa-exclamation-circle me-1"></i> {{ $jumlahPerluDinilai }} Perlu Dinilai
+                                                    </a>
+                                                @endif
+
+                                                {{-- PENANDA PESERTA TERKUNCI / PELANGGARAN --}}
+                                                @if($jumlahPelanggaran > 0)
+                                                    <a href="{{ route('sba.hasil.index', ['uji_id' => $uji->id, 'status_pengerjaan' => 'gagal_pelanggaran']) }}" 
+                                                       class="badge bg-danger text-white text-xxs font-weight-bold px-2 py-1 text-decoration-none shadow-xs" 
+                                                       title="Klik untuk melihat atau membuka kunci peserta yang melanggar aturan ujian">
+                                                        <i class="fas fa-user-lock me-1"></i> {{ $jumlahPelanggaran }} Pelanggaran
                                                     </a>
                                                 @endif
                                             </div>

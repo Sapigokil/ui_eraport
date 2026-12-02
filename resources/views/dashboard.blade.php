@@ -71,60 +71,6 @@
         @endif
 
         {{-- ========================================== --}}
-        {{-- NOTIFIKASI (BACKGROUND ORANGE, TEKS HITAM) --}}
-        {{-- ========================================== --}}
-        {{-- @forelse($notifications as $notif)
-        <div class="notification-card shadow-sm" style="
-            background-color: #FFB74D;
-            border-left: 6px solid #E65100;
-            color: #000000;
-            padding: 14px 18px;
-            margin-bottom: 16px;
-            border-radius: 8px;
-            position: relative;
-            width: 100%;
-        ">
-            <span style="
-                position: absolute;
-                top: 10px;
-                right: 14px;
-                cursor: pointer;
-                font-weight: bold;
-                font-size: 18px;
-            " onclick="this.parentElement.style.display='none'" title="Tutup">&times;</span>
-
-            <h6 style="
-                margin-bottom: 6px;
-                font-size: 16px;
-                font-weight: 800;
-                color: #000000;
-            ">
-                <i class="fas fa-bell me-1"></i> Notifikasi Terbaru
-            </h6>
-
-            <div class="notif-deskripsi" style="
-                margin-bottom: 8px;
-                font-size: 14px;
-                font-weight: 500;
-                line-height: 1.4;
-            ">
-                {{ $notif->deskripsi }}
-            </div>
-
-            <div class="notif-tanggal" style="
-                font-size: 12px;
-                font-weight: 600;
-                opacity: 0.8;
-            ">
-                ({{ \Carbon\Carbon::parse($notif->tanggal)->translatedFormat('d F Y') }})
-            </div>
-        </div>
-        @empty
-        <p style="font-size: 14px; color: #555; font-weight: 500;">Belum ada notifikasi.</p>
-        @endforelse --}}
-
-
-        {{-- ========================================== --}}
         {{-- DAFTAR INFORMASI & ACARA                   --}}
         {{-- ========================================== --}}
         <h6 style="margin-top: 24px; margin-bottom: 14px; font-size: 16px; font-weight: 700; color: #344767;">
@@ -206,8 +152,8 @@
         @endforelse
 
 
-        {{-- CARD STATISTIK --}}
-        <div class="row g-3 mb-4">
+        {{-- CARD STATISTIK UTAMA --}}
+        <div class="row g-3 {{ !empty($isSbaActive) ? 'mb-3' : 'mb-4' }}">
 
             {{-- JUMLAH SISWA --}}
             <div class="col-md-3">
@@ -274,6 +220,100 @@
             </div>
 
         </div>
+
+        {{-- CARD STATISTIK SMART BASED ASSESSMENT (SBA) - TAMPIL JIKA MODUL AKTIF --}}
+        @if(!empty($isSbaActive))
+            @php
+                $sbaIndexUrl = \Illuminate\Support\Facades\Route::has('sba.index') ? route('sba.index') : '#';
+            @endphp
+            <div class="row g-3 mb-4">
+
+                {{-- 1. JADWAL UJI AKTIF --}}
+                <div class="col-md-3">
+                    <a href="{{ $sbaIndexUrl }}" class="text-decoration-none d-block">
+                        <div style="
+                            background-color: #F3EBFF;
+                            border-left: 5px solid #6F42C1;
+                            padding: 14px 18px;
+                            border-radius: 6px;
+                            font-size: 13px;
+                        ">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <span class="text-muted text-xs">Jadwal Uji Aktif</span>
+                                <i class="fas fa-calendar-check" style="color: #6F42C1; opacity: 0.75;"></i>
+                            </div>
+                            <div class="fs-4 fw-bold text-dark">
+                                {{ $sbaStats['jadwal_aktif'] ?? 0 }}
+                            </div>
+                        </div>
+                    </a>
+                </div>
+
+                {{-- 2. SISWA SEDANG UJIAN (SESI AKTIF) --}}
+                <div class="col-md-3">
+                    <a href="{{ $sbaIndexUrl }}" class="text-decoration-none d-block">
+                        <div style="
+                            background-color: #E0F7FA;
+                            border-left: 5px solid #00ACC1;
+                            padding: 14px 18px;
+                            border-radius: 6px;
+                            font-size: 13px;
+                        ">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <span class="text-muted text-xs">Siswa Sedang Ujian</span>
+                                <i class="fas fa-user-clock" style="color: #00ACC1; opacity: 0.75;"></i>
+                            </div>
+                            <div class="fs-4 fw-bold text-dark">
+                                {{ $sbaStats['siswa_berlangsung'] ?? 0 }}
+                            </div>
+                        </div>
+                    </a>
+                </div>
+
+                {{-- 3. PERLU KOREKSI MANUAL (ESAI / URAIAN) --}}
+                <div class="col-md-3">
+                    <a href="{{ $sbaIndexUrl }}" class="text-decoration-none d-block">
+                        <div style="
+                            background-color: #FFF3E0;
+                            border-left: 5px solid #FB8C00;
+                            padding: 14px 18px;
+                            border-radius: 6px;
+                            font-size: 13px;
+                        ">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <span class="text-muted text-xs">Perlu Koreksi Manual</span>
+                                <i class="fas fa-edit" style="color: #FB8C00; opacity: 0.75;"></i>
+                            </div>
+                            <div class="fs-4 fw-bold text-dark">
+                                {{ $sbaStats['perlu_koreksi_manual'] ?? 0 }}
+                            </div>
+                        </div>
+                    </a>
+                </div>
+
+                {{-- 4. TERKUNCI / PELANGGARAN --}}
+                <div class="col-md-3">
+                    <a href="{{ $sbaIndexUrl }}" class="text-decoration-none d-block">
+                        <div style="
+                            background-color: #FFEBEE;
+                            border-left: 5px solid #E53935;
+                            padding: 14px 18px;
+                            border-radius: 6px;
+                            font-size: 13px;
+                        ">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <span class="text-muted text-xs">Terkunci / Pelanggaran</span>
+                                <i class="fas fa-user-lock" style="color: #E53935; opacity: 0.75;"></i>
+                            </div>
+                            <div class="fs-4 fw-bold text-dark">
+                                {{ $sbaStats['gagal_pelanggaran'] ?? 0 }}
+                            </div>
+                        </div>
+                    </a>
+                </div>
+
+            </div>
+        @endif
 
         {{-- KOLOM KIRI & KANAN --}}
         <div class="row mb-4">

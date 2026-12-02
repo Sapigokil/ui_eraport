@@ -17,6 +17,7 @@ use App\Models\PengajuanBiodata;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class DashboardController extends Controller
 {
@@ -95,12 +96,81 @@ class DashboardController extends Controller
         $semesterList = ['Ganjil', 'Genap'];
                 
         // =====================
-        // CARD STATISTIK
+        // CARD STATISTIK UTAMA
         // =====================
         $totalSiswa = Siswa::count();
         $totalGuru  = Guru::count();
         $totalKelas = Kelas::count();
         $totalMapel = MataPelajaran::count();
+
+        // =====================
+        // CARD STATISTIK MODUL SBA (TAMPIL JIKA TABEL UJI TERSEDIA)
+        // =====================
+        $isSbaActive = Schema::hasTable('ujis')
+            && Schema::hasTable('uji_hasils')
+            && Schema::hasTable('uji_soals');
+
+        $sbaStats = [
+            'jadwal_aktif'         => 0,
+            'siswa_berlangsung'    => 0,
+            'perlu_koreksi_manual' => 0,
+            'gagal_pelanggaran'    => 0,
+        ];
+
+        if ($isSbaActive) {
+            $now = now();
+            $canViewAllSba = $user->can('sba.view_all');
+            $currentUserId = $user->id;
+
+            // Base scope Uji sesuai hak akses (Admin/Proktor semua ujian, Guru hanya ujian miliknya)
+            $baseUjiQuery = DB::table('ujis')
+                ->when(!$canViewAllSba, fn($q) => $q->where('user_id', $currentUserId));
+
+            // 1. Jumlah Jadwal Uji Aktif (published & masuk rentang jadwal aktif)
+            $sbaStats['jadwal_aktif'] = (clone $baseUjiQuery)
+                ->where('status', 'published')
+                ->where(function ($q) use ($now) {
+                    $q->whereNull('waktu_mulai')
+                      ->orWhere('waktu_mulai', '<=', $now);
+                })
+                ->where(function ($q) use ($now) {
+                    $q->whereNull('waktu_selesai')
+                      ->orWhere('waktu_selesai', '>=', $now);
+                })
+                ->count();
+
+            // Base scope UjiHasil sesuai hak akses
+            $baseHasilQuery = DB::table('uji_hasils')
+                ->join('ujis', 'uji_hasils.uji_id', '=', 'ujis.id')
+                ->when(!$canViewAllSba, fn($q) => $q->where('ujis.user_id', $currentUserId));
+
+            // 2. Jumlah Siswa Sedang Berlangsung Uji (sesi aktif)
+            $sbaStats['siswa_berlangsung'] = (clone $baseHasilQuery)
+                ->where('uji_hasils.status_pengerjaan', 'berlangsung')
+                ->count();
+
+            // 3. Jumlah Hasil Ujian yang Perlu Koreksi Manual (status selesai pada asesmen yang punya soal tanpa kunci otomatis)
+            $sbaStats['perlu_koreksi_manual'] = (clone $baseHasilQuery)
+                ->where('uji_hasils.status_pengerjaan', 'selesai')
+                ->whereExists(function ($sub) {
+                    $sub->select(DB::raw(1))
+                        ->from('uji_soals')
+                        ->whereColumn('uji_soals.uji_id', 'ujis.id')
+                        ->whereIn('uji_soals.tipe', ['esai', 'pg', 'pg_kompleks'])
+                        ->where(function ($kunciQ) {
+                            $kunciQ->whereNull('uji_soals.kunci_jawaban')
+                                   ->orWhere('uji_soals.kunci_jawaban', '')
+                                   ->orWhere('uji_soals.kunci_jawaban', '[]')
+                                   ->orWhere('uji_soals.kunci_jawaban', '[""]');
+                        });
+                })
+                ->count();
+
+            // 4. Jumlah Peserta Terkunci / Gagal Pelanggaran
+            $sbaStats['gagal_pelanggaran'] = (clone $baseHasilQuery)
+                ->where('uji_hasils.status_pengerjaan', 'gagal_pelanggaran')
+                ->count();
+        }
 
         // =====================
         // TAHUN AJARAN & SEMESTER AKTIF (DARI REQUEST / DEFAULT)
@@ -250,26 +320,11 @@ class DashboardController extends Controller
         // =====================
         // EVENT AKTIF (KHUSUS ADMIN / GURU)
         // =====================
-        // Hanya menampilkan event berstatus 'aktif', target 'semua' atau 'guru', 
-        // dan tanggal_selesai belum terlewati (>= hari ini)
         $events = Event::where('status', 'aktif')
             ->whereIn('target', ['semua', 'guru'])
             ->where('tanggal_selesai', '>=', Carbon::today())
             ->orderBy('tanggal', 'asc')
             ->get();
-
-        // // =====================
-        // // NOTIFIKASI (H sampai H+2)
-        // // =====================
-        // $notifications = Notifikasi::whereBetween(
-        //         'tanggal',
-        //         [
-        //             Carbon::today(),
-        //             Carbon::today()->addDays(2)
-        //         ]
-        //     )
-        //     ->orderBy('tanggal')
-        //     ->get();
 
         return view('dashboard', compact(
             'season',
@@ -277,6 +332,8 @@ class DashboardController extends Controller
             'totalGuru',
             'totalKelas',
             'totalMapel',
+            'isSbaActive',
+            'sbaStats',
             'jurusanList',
             'progressLabels',
             'progressData',
@@ -285,7 +342,6 @@ class DashboardController extends Controller
             'statistikNilai',
             'statusRapor',
             'events',
-            // 'notifications',
             'detailNilaiMerah',
             'semesterAktif',
             'semesterList',  
@@ -445,50 +501,4 @@ class DashboardController extends Controller
             ];
         });
     }
-
-    // // ===================== 
-    // // SIMPAN EVENT
-    // // =====================
-    // public function storeEvent(Request $request)
-    // {
-    //     $request->validate([
-    //         'deskripsi' => 'required|string',
-    //         'tanggal'   => 'required|date',
-    //     ]);
-
-    //     Event::create([
-    //         'deskripsi' => $request->deskripsi,
-    //         'tanggal'   => $request->tanggal,
-    //     ]);
-
-    //     return redirect()->back()->with('success', 'Event berhasil ditambahkan');
-    // }
-
-    // // =====================
-    // // HAPUS EVENT
-    // // =====================
-    // public function destroy($id)
-    // {
-    //     Event::where('id_event', $id)->delete();
-
-    //     return redirect()->back()->with('success', 'Event berhasil dihapus');
-    // }
-
-    // // =====================
-    // // UPDATE EVENT
-    // // =====================
-    // public function update(Request $request, $id)
-    // {
-    //     $request->validate([
-    //         'deskripsi' => 'required|string',
-    //         'tanggal'   => 'required|date',
-    //     ]);
-
-    //     Event::where('id_event', $id)->update([
-    //         'deskripsi' => $request->deskripsi,
-    //         'tanggal'   => $request->tanggal,
-    //     ]);
-
-    //     return redirect()->back()->with('success', 'Event berhasil diperbarui');
-    // }
 }

@@ -8,6 +8,8 @@ use App\Models\UjiSoal;
 use App\Models\MataPelajaran;
 use App\Traits\AuthorizesSbaAccess;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -17,6 +19,15 @@ use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 class SbaController extends Controller
 {
     use AuthorizesSbaAccess;
+
+    /**
+     * Helper Private: Hapus Cache Ujian & Soal ketika ada perubahan dari sisi Admin/Guru
+     */
+    private function clearUjiCache(int $ujiId): void
+    {
+        Cache::forget("sba_uji_full_{$ujiId}");
+        Cache::forget("sba_uji_meta_{$ujiId}");
+    }
 
     /**
      * Helper Private: Ambil daftar Mata Pelajaran aktif (is_active = 1)
@@ -119,6 +130,32 @@ class SbaController extends Controller
                 $query->whereNull('id_mapel');
             } else {
                 $query->where('id_mapel', $request->id_mapel);
+            }
+        }
+
+        if ($request->filled('tanggal_dari')) {
+            try {
+                $dari = Carbon::parse($request->tanggal_dari)->startOfDay();
+                $query->whereNotNull('waktu_mulai')
+                    ->where(function ($q) use ($dari) {
+                        $q->where('waktu_selesai', '>=', $dari)
+                            ->orWhere(function ($sub) use ($dari) {
+                                $sub->whereNull('waktu_selesai')
+                                    ->where('waktu_mulai', '>=', $dari);
+                            });
+                    });
+            } catch (\Throwable $e) {
+                // Abaikan jika format tanggal tidak valid
+            }
+        }
+
+        if ($request->filled('tanggal_sampai')) {
+            try {
+                $sampai = Carbon::parse($request->tanggal_sampai)->endOfDay();
+                $query->whereNotNull('waktu_mulai')
+                    ->where('waktu_mulai', '<=', $sampai);
+            } catch (\Throwable $e) {
+                // Abaikan jika format tanggal tidak valid
             }
         }
 
@@ -267,7 +304,6 @@ class SbaController extends Controller
             ];
         }
 
-        // Esai / Isian Singkat (Mendukung Kunci Jawaban Opsional berpemisah '|')
         $kunciIsian = $this->parseKunciIsianSingkat($soalData['kunci_isian'] ?? ($soalData['kunci_jawaban'] ?? null));
 
         return [
@@ -352,7 +388,12 @@ class SbaController extends Controller
         $mapels = $this->getActiveMapels();
 
         $query->with(['soals'])
-            ->withCount(['hasils', 'hasilsSelesai']);
+            ->withCount([
+                'hasils',
+                'hasilsSelesai',
+                'hasils as hasils_berlangsung_count' => fn($q) => $q->where('status_pengerjaan', 'berlangsung'),
+                'hasils as hasils_pelanggaran_count' => fn($q) => $q->where('status_pengerjaan', 'gagal_pelanggaran'),
+            ]);
 
         $sortBy = $request->get('sort_by', 'id');
         $sortOrder = $request->get('sort_order', 'desc');
@@ -382,7 +423,6 @@ class SbaController extends Controller
 
         [$query, $canViewAll, $selectedAuthorId] = $this->buildFilteredUjiQuery($request);
 
-        // Urutkan kronologis berdasarkan Tanggal & Jam Mulai (jadwal fleksibel/null diletakkan di akhir)
         $ujis = $query
             ->orderByRaw('CASE WHEN waktu_mulai IS NULL THEN 1 ELSE 0 END ASC')
             ->orderBy('waktu_mulai', 'asc')
@@ -458,7 +498,6 @@ class SbaController extends Controller
             ];
         }
 
-        // Bangun ringkasan filter aktif untuk header dokumen
         $filterParts = [];
         if ($request->filled('kategori_uji')) {
             $filterParts[] = 'Kategori: ' . $request->kategori_uji;
@@ -471,6 +510,26 @@ class SbaController extends Controller
                 if ($mapelObj) {
                     $filterParts[] = 'Mapel: ' . $mapelObj->nama_mapel;
                 }
+            }
+        }
+        if ($request->filled('tanggal_dari') && $request->filled('tanggal_sampai')) {
+            try {
+                $tglDariLbl = Carbon::parse($request->tanggal_dari)->locale('id')->translatedFormat('d M Y');
+                $tglSampaiLbl = Carbon::parse($request->tanggal_sampai)->locale('id')->translatedFormat('d M Y');
+                $filterParts[] = "Tanggal: {$tglDariLbl} s/d {$tglSampaiLbl}";
+            } catch (\Throwable $e) {
+            }
+        } elseif ($request->filled('tanggal_dari')) {
+            try {
+                $tglDariLbl = Carbon::parse($request->tanggal_dari)->locale('id')->translatedFormat('d M Y');
+                $filterParts[] = "Dari Tanggal: {$tglDariLbl}";
+            } catch (\Throwable $e) {
+            }
+        } elseif ($request->filled('tanggal_sampai')) {
+            try {
+                $tglSampaiLbl = Carbon::parse($request->tanggal_sampai)->locale('id')->translatedFormat('d M Y');
+                $filterParts[] = "Sampai Tanggal: {$tglSampaiLbl}";
+            } catch (\Throwable $e) {
             }
         }
         if ($canViewAll) {
@@ -604,7 +663,6 @@ class SbaController extends Controller
             ]);
         }
 
-        // Format PDF (DomPDF A4 Landscape) -> view di resources/views/sba/exports/export_jadwal_pdf.blade.php
         $pdf = Pdf::loadView('sba.exports.export_jadwal_pdf', compact('rows', 'filterSummary', 'printedAt'))
             ->setPaper('a4', 'landscape');
 
@@ -907,6 +965,9 @@ class SbaController extends Controller
             }
         });
 
+        // Segarkan cache ujian agar siswa langsung mendapatkan data terbaru
+        $this->clearUjiCache((int) $uji->id);
+
         $successMessage = 'Perubahan ujian dan gambar soal berhasil disimpan!';
 
         if ($request->expectsJson()) {
@@ -927,6 +988,8 @@ class SbaController extends Controller
     public function destroySoal($soal_id)
     {
         $soal = \App\Models\UjiSoal::with('uji')->findOrFail($soal_id);
+        $ujiId = (int) $soal->uji_id;
+
         if ($soal->uji) {
             $this->authorizeUjiAccess($soal->uji);
         }
@@ -941,6 +1004,10 @@ class SbaController extends Controller
 
         $soal->delete();
 
+        if ($ujiId > 0) {
+            $this->clearUjiCache($ujiId);
+        }
+
         return response()->json([
             'status' => 'success',
             'message' => 'Soal dan file media berhasil dihapus dari server.'
@@ -954,6 +1021,7 @@ class SbaController extends Controller
     {
         $uji = Uji::with('soals')->findOrFail($id);
         $this->authorizeUjiAccess($uji);
+        $ujiId = (int) $uji->id;
 
         foreach ($uji->soals as $soal) {
             if (is_array($soal->opsi_media)) {
@@ -966,6 +1034,7 @@ class SbaController extends Controller
         }
 
         $uji->delete();
+        $this->clearUjiCache($ujiId);
 
         return redirect()->route('sba.index')->with('success', 'Ujian beserta seluruh gambar soal berhasil dihapus!');
     }
@@ -1260,7 +1329,6 @@ class SbaController extends Controller
                 sort($hurufList);
                 $kunciCol = implode(',', $hurufList);
             } else {
-                // Esai / Isian Singkat
                 $parsedKunci = $this->parseKunciIsianSingkat($soal['kunci_isian'] ?? ($soal['kunci_jawaban'] ?? null));
                 $kunciCol = !empty($parsedKunci) ? implode(' | ', $parsedKunci) : '';
             }
@@ -1533,7 +1601,6 @@ class SbaController extends Controller
                         }
                     }
                 } else {
-                    // Esai / Isian Singkat: kunci jawaban bersifat opsional, mendukung pemisah '|'
                     $kunciJawaban = $this->parseKunciIsianSingkat($kunciOriginal) ?? [];
                 }
 

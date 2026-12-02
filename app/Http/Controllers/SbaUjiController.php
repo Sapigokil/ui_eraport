@@ -8,10 +8,70 @@ use App\Models\Siswa;
 use App\Models\Uji;
 use App\Models\UjiHasil;
 use App\Models\UjiJawaban;
-use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class SbaUjiController extends Controller
 {
+    /**
+     * Helper Private: Ambil data Uji beserta relasi soals dari Cache (TTL 6 jam)
+     */
+    private function getCachedUjiWithSoals(int $ujiId): ?Uji
+    {
+        return Cache::remember("sba_uji_full_{$ujiId}", 21600, function () use ($ujiId) {
+            return Uji::with('soals')->find($ujiId);
+        });
+    }
+
+    /**
+     * Helper Private: Ambil metadata ringan Uji & daftar valid soal_ids dari Cache untuk endpoint simpanJawaban
+     */
+    private function getCachedUjiMeta(int $ujiId): ?array
+    {
+        return Cache::remember("sba_uji_meta_{$ujiId}", 21600, function () use ($ujiId) {
+            $uji = Uji::with(['soals:id,uji_id'])->find($ujiId, [
+                'id',
+                'kode_uji',
+                'status',
+                'waktu_mulai',
+                'waktu_selesai',
+                'durasi_menit',
+                'open_book',
+                'toleransi_pelanggaran',
+            ]);
+
+            if (!$uji) {
+                return null;
+            }
+
+            return [
+                'id'            => (int) $uji->id,
+                'kode_uji'      => (string) $uji->kode_uji,
+                'status'        => (string) $uji->status,
+                'waktu_selesai' => $uji->waktu_selesai ? $uji->waktu_selesai->toIso8601String() : null,
+                'soal_ids'      => $uji->soals->pluck('id')->map(fn($id) => (int) $id)->all(),
+            ];
+        });
+    }
+
+    /**
+     * Helper Private: Validasi string identitas (menolak kosong atau karakter placeholder seperti '-')
+     */
+    private function isValidIdentitas(?string $value): bool
+    {
+        $clean = trim((string) $value);
+        if ($clean === '') {
+            return false;
+        }
+
+        // Tolak karakter strip/placeholder atau angka nol berulang
+        if (preg_match('/^[-_.\s]+$/', $clean) || preg_match('/^0+$/', $clean)) {
+            return false;
+        }
+
+        return true;
+    }
+
     // ======================================================================
     // 1. PORTAL & VALIDASI MASUK (Validasi kode_uji & daftar asesi)
     // ======================================================================
@@ -75,24 +135,32 @@ class SbaUjiController extends Controller
             $namaPublik = trim($request->nama_lengkap);
             $mode = 'publik';
         } 
-        // --- JALUR SISWA / ASESI (MENDUKUNG NISN MAUPUN NIS / NIPD) ---
+        // --- JALUR SISWA / ASESI (PRIORITAS NISN, KEMUDIAN NIS / NIPD) ---
         else {
             $request->validate(['nisn' => 'required|string']);
-            $identitasInput = trim($request->nisn);
+            $identitasInput = trim((string) $request->nisn);
 
-            // 1. Cari data siswa berdasarkan kolom nisn ATAU nipd pada tabel siswa
+            if (!$this->isValidIdentitas($identitasInput)) {
+                return back()->withInput()->with('error', 'Format NIS atau NISN tidak valid!');
+            }
+
+            // 1. Prioritas utama: cari data siswa berdasarkan kolom NISN terlebih dahulu
             $siswa = Siswa::with('kelas')
-                ->where(function ($q) use ($identitasInput) {
-                    $q->where('nisn', $identitasInput)
-                      ->orWhere('nipd', $identitasInput);
-                })
+                ->where('nisn', $identitasInput)
                 ->first();
+
+            // 2. Fallback: jika tidak ditemukan di NISN, baru cari berdasarkan kolom NIPD (NIS)
+            if (!$siswa) {
+                $siswa = Siswa::with('kelas')
+                    ->where('nipd', $identitasInput)
+                    ->first();
+            }
 
             if (!$siswa) {
                 return back()->withInput()->with('error', 'NIS atau NISN tidak terdaftar dalam sistem!');
             }
 
-            // 2. Validasi Daftar Asesi (Kelas Terpilih) jika asesmen tidak dibuka untuk umum
+            // 3. Validasi Daftar Asesi (Kelas Terpilih) jika asesmen tidak dibuka untuk umum
             if (!$isBukaUmum) {
                 $siswaKelasId = (int) ($siswa->id_kelas ?? 0);
                 if ($siswaKelasId <= 0 || !in_array($siswaKelasId, $allowedKelasIds, true)) {
@@ -101,19 +169,31 @@ class SbaUjiController extends Controller
                 }
             }
 
-            // 3. Cek apakah siswa sudah terhubung ke akun tabel users (via id_siswa atau username nisn/nipd)
-            $asesi = User::where('id_siswa', $siswa->id_siswa)
-                ->when(!empty($siswa->nisn), fn($q) => $q->orWhere('username', $siswa->nisn))
-                ->when(!empty($siswa->nipd), fn($q) => $q->orWhere('username', $siswa->nipd))
-                ->first();
+            // 4. Ambil data pendukung akun di tabel users secara bertahap sesuai kecocokan login & id_siswa
+            $asesi = User::where('id_siswa', $siswa->id_siswa)->first();
+
+            if (!$asesi) {
+                $asesi = User::where('username', $identitasInput)->first();
+            }
+
+            if (!$asesi && $this->isValidIdentitas($siswa->nisn)) {
+                $asesi = User::where('username', trim((string) $siswa->nisn))->first();
+            }
+
+            if (!$asesi && $this->isValidIdentitas($siswa->nipd)) {
+                $asesi = User::where('username', trim((string) $siswa->nipd))->first();
+            }
 
             if ($asesi) {
                 $asesiId = $asesi->id;
-                $namaPublik = $asesi->name ?: $siswa->nama_siswa;
+                // Gunakan nama resmi dari master tabel siswa agar tidak tertukar jika tabel users tidak sinkron
+                $namaPublik = $siswa->nama_siswa ?: $asesi->name;
             } else {
-                // Fallback jika siswa belum membuat akun di tabel users
+                // Fallback jika siswa belum memiliki akun di tabel users
                 $asesiId = null;
-                $nomorIdentitas = $siswa->nisn ?: ($siswa->nipd ?: $identitasInput);
+                $nomorIdentitas = $this->isValidIdentitas($siswa->nisn)
+                    ? trim((string) $siswa->nisn)
+                    : ($this->isValidIdentitas($siswa->nipd) ? trim((string) $siswa->nipd) : $identitasInput);
                 $namaPublik = $siswa->nama_siswa . ' (' . $nomorIdentitas . ')';
             }
 
@@ -169,26 +249,27 @@ class SbaUjiController extends Controller
         $sessionUjiId = session('sba_uji_id');
         $hasPesertaSession = session()->has('sba_peserta_id') || session()->has('sba_peserta_nama');
 
-        // Jika peserta sudah tervalidasi lewat portal, utamakan pencarian lewat sba_uji_id
-        // agar tetap aman meski guru mengubah kode_uji di tengah sesi atau peserta me-refresh halaman
+        // Ambil Uji + Soals dari Cache agar tidak membebani DB saat ratusan siswa masuk serentak
         if ($hasPesertaSession && $sessionUjiId) {
-            $uji = Uji::with('soals')->find($sessionUjiId);
-
-            // Jika ternyata kode pada URL cocok dengan ujian lain (misal peserta membuka quicklink ujian berbeda)
-            $ujiDariUrl = Uji::where('kode_uji', $kodeUji)->first();
-            if ($ujiDariUrl && (int) $ujiDariUrl->id !== (int) $sessionUjiId) {
-                return redirect()->route('sba.portal', ['kode' => $ujiDariUrl->kode_uji])
-                    ->with('warning', 'Silakan masukkan data diri untuk memulai ujian ini.');
-            }
+            $uji = $this->getCachedUjiWithSoals((int) $sessionUjiId);
 
             if (!$uji) {
                 session()->forget(['sba_hasil_id', 'sba_uji_id', 'sba_kode_uji', 'sba_mode', 'sba_peserta_id', 'sba_peserta_nama']);
                 return redirect()->route('sba.portal')
                     ->with('error', 'Data asesmen tidak ditemukan.');
             }
+
+            // Jika kode URL berbeda dengan kode ujian pada sesi aktif
+            if (strtoupper((string) $uji->kode_uji) !== $kodeUji) {
+                $ujiDariUrl = Uji::where('kode_uji', $kodeUji)->first(['id', 'kode_uji']);
+                if ($ujiDariUrl && (int) $ujiDariUrl->id !== (int) $sessionUjiId) {
+                    return redirect()->route('sba.portal', ['kode' => $ujiDariUrl->kode_uji])
+                        ->with('warning', 'Silakan masukkan data diri untuk memulai ujian ini.');
+                }
+            }
         } else {
-            // Akses langsung via Quicklink (misal: /sba/asesmen/COBA123) tanpa sesi portal
-            $uji = Uji::where('kode_uji', $kodeUji)->first();
+            // Akses langsung via Quicklink tanpa sesi portal
+            $uji = Uji::where('kode_uji', $kodeUji)->first(['id', 'kode_uji']);
 
             if (!$uji) {
                 return redirect()->route('sba.portal')
@@ -286,68 +367,129 @@ class SbaUjiController extends Controller
         // Simpan ID Hasil ke sesi
         session(['sba_hasil_id' => $hasil->id]);
 
-        // Ambil jawaban yang sudah tersimpan sebelumnya (untuk sesi lanjutan / refresh)
+        // Ambil jawaban yang sudah tersimpan sebelumnya (hanya kolom yang diperlukan)
         $jawabanTersimpan = UjiJawaban::where('uji_hasil_id', $hasil->id)
-            ->get()
+            ->get(['id', 'uji_hasil_id', 'uji_soal_id', 'jawaban', 'ragu_ragu'])
             ->keyBy('uji_soal_id');
 
-        // Acak Soal jika diaktifkan
-        $soals = $uji->acak_soal ? $uji->soals->shuffle() : $uji->soals;
+        // Acak Soal tanpa memutasi koleksi cache asli
+        $soals = $uji->acak_soal ? $uji->soals->values()->shuffle() : $uji->soals;
 
         return view('sba-uji.uji', compact('uji', 'namaPeserta', 'hasil', 'soals', 'jawabanTersimpan', 'sisaDetikAwal', 'batasAkhir'));
     }
 
     // ======================================================================
-    // 3. AJAX: SIMPAN JAWABAN PER BUTIR SOAL
+    // 3. AJAX: SIMPAN JAWABAN (MENDUKUNG BATCH & TUNGGAL TANPA QUERY BERLEBIH)
     // ======================================================================
     public function simpanJawaban(Request $request, $uji_id)
     {
-        $hasilId = session('sba_hasil_id') ?? $request->input('hasil_id');
-        if (!$hasilId) {
+        $hasilId = (int) (session('sba_hasil_id') ?? $request->input('hasil_id'));
+        if ($hasilId <= 0) {
             return response()->json(['status' => 'error', 'message' => 'Sesi tidak ditemukan.'], 401);
         }
 
-        $uji = Uji::findOrFail($uji_id);
-        $hasil = UjiHasil::where('id', $hasilId)->where('uji_id', $uji->id)->first();
+        $ujiMeta = $this->getCachedUjiMeta((int) $uji_id);
+        if (!$ujiMeta) {
+            return response()->json(['status' => 'error', 'message' => 'Data ujian tidak ditemukan.'], 404);
+        }
+
+        // Validasi status sesi hasil ujian secara ramping
+        $hasil = UjiHasil::where('id', $hasilId)
+            ->where('uji_id', $ujiMeta['id'])
+            ->first(['id', 'uji_id', 'status_pengerjaan']);
 
         if (!$hasil || $hasil->status_pengerjaan !== 'berlangsung') {
             return response()->json(['status' => 'error', 'message' => 'Sesi ujian sudah berakhir.'], 403);
         }
 
-        // Jika jadwal selesai sudah terlewati, beri sinyal expired agar frontend otomatis finalisasi
-        if ($uji->waktu_selesai && now()->gt($uji->waktu_selesai)) {
+        // Cek jadwal selesai dari cache metadata
+        if (!empty($ujiMeta['waktu_selesai']) && now()->gt(\Carbon\Carbon::parse($ujiMeta['waktu_selesai']))) {
             return response()->json(['status' => 'expired', 'message' => 'Jadwal ujian telah berakhir.'], 403);
         }
 
-        $request->validate([
-            'uji_soal_id' => 'required|exists:uji_soals,id',
-            'jawaban'     => 'nullable',
-            'ragu_ragu'   => 'nullable|boolean',
-        ]);
+        $validSoalMap = array_flip($ujiMeta['soal_ids']);
+        $itemsToSave = [];
 
-        $jawabanInput = $request->jawaban;
-        if (is_array($jawabanInput)) {
-            $jawabanInput = json_encode($jawabanInput);
+        // Mode 1: Batch payload (changes: [{uji_soal_id, jawaban, ragu_ragu}, ...])
+        if (is_array($request->input('changes'))) {
+            foreach ($request->input('changes') as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                $soalId = isset($item['uji_soal_id']) ? (int) $item['uji_soal_id'] : 0;
+                if ($soalId > 0 && isset($validSoalMap[$soalId])) {
+                    $rawJawab = $item['jawaban'] ?? null;
+                    $itemsToSave[$soalId] = [
+                        'jawaban'   => is_array($rawJawab) ? json_encode($rawJawab) : $rawJawab,
+                        'ragu_ragu' => !empty($item['ragu_ragu']) ? 1 : 0,
+                    ];
+                }
+            }
+        }
+        // Mode 2: Single item fallback (kompatibilitas lama)
+        elseif ($request->filled('uji_soal_id')) {
+            $soalId = (int) $request->input('uji_soal_id');
+            if ($soalId > 0 && isset($validSoalMap[$soalId])) {
+                $rawJawab = $request->input('jawaban');
+                $itemsToSave[$soalId] = [
+                    'jawaban'   => is_array($rawJawab) ? json_encode($rawJawab) : $rawJawab,
+                    'ragu_ragu' => $request->boolean('ragu_ragu') ? 1 : 0,
+                ];
+            }
         }
 
-        UjiJawaban::updateOrCreate(
-            [
-                'uji_hasil_id' => $hasilId,
-                'uji_soal_id'  => $request->uji_soal_id,
-            ],
-            [
-                'jawaban'   => $jawabanInput,
-                'ragu_ragu' => $request->has('ragu_ragu') ? $request->ragu_ragu : false,
-            ]
-        );
+        if (empty($itemsToSave)) {
+            return response()->json(['status' => 'success', 'saved_count' => 0]);
+        }
 
-        return response()->json(['status' => 'success', 'message' => 'Jawaban tersimpan']);
+        $targetSoalIds = array_keys($itemsToSave);
+
+        DB::transaction(function () use ($hasilId, $targetSoalIds, $itemsToSave) {
+            // Ambil seluruh record existing untuk soal-soal yang berubah dalam 1 kali query
+            $existingRows = UjiJawaban::where('uji_hasil_id', $hasilId)
+                ->whereIn('uji_soal_id', $targetSoalIds)
+                ->get(['id', 'uji_hasil_id', 'uji_soal_id', 'jawaban', 'ragu_ragu'])
+                ->keyBy('uji_soal_id');
+
+            $nowTimestamp = now();
+            $rowsToInsert = [];
+
+            foreach ($itemsToSave as $soalId => $payload) {
+                $existing = $existingRows->get($soalId);
+                if ($existing) {
+                    // Hanya jalankan UPDATE jika isi jawaban atau status ragu-ragu benar-benar berubah
+                    if ((string) ($existing->jawaban ?? '') !== (string) ($payload['jawaban'] ?? '') ||
+                        (int) $existing->ragu_ragu !== (int) $payload['ragu_ragu']) {
+                        $existing->jawaban = $payload['jawaban'];
+                        $existing->ragu_ragu = $payload['ragu_ragu'];
+                        $existing->save();
+                    }
+                } else {
+                    $rowsToInsert[] = [
+                        'uji_hasil_id' => $hasilId,
+                        'uji_soal_id'  => $soalId,
+                        'jawaban'      => $payload['jawaban'],
+                        'ragu_ragu'    => $payload['ragu_ragu'],
+                        'created_at'   => $nowTimestamp,
+                        'updated_at'   => $nowTimestamp,
+                    ];
+                }
+            }
+
+            if (!empty($rowsToInsert)) {
+                UjiJawaban::insert($rowsToInsert);
+            }
+        });
+
+        return response()->json([
+            'status'      => 'success',
+            'saved_count' => count($itemsToSave),
+            'message'     => 'Jawaban tersimpan',
+        ]);
     }
 
     /**
      * Helper Private: Smart Normalized Exact Match untuk Jawaban Isian Singkat / Esai Berkunci
-     * - Jika kunci berupa angka: wajib cocok secara nilai numerik (mendukung koma/titik desimal, misal 0,5 == 0.5)
-     * - Jika kunci berupa teks: normalisasi huruf kecil, spasi ganda, dan tanda baca pinggir, lalu cocok persis
      */
     private function isJawabanIsianCocok(string $jawabanSiswa, array $daftarKunci): bool
     {
@@ -356,7 +498,6 @@ class SbaUjiController extends Controller
             return false;
         }
 
-        // Ekspansi jika elemen array masih mengandung pemisah '|'
         $kunciVariants = [];
         foreach ($daftarKunci as $kItem) {
             foreach (explode('|', (string) $kItem) as $sub) {
@@ -376,7 +517,6 @@ class SbaUjiController extends Controller
             if ($cleaned === '') {
                 return null;
             }
-            // Ganti koma desimal menjadi titik jika hanya ada satu pemisah desimal
             if (substr_count($cleaned, ',') === 1 && substr_count($cleaned, '.') === 0) {
                 $cleaned = str_replace(',', '.', $cleaned);
             }
@@ -388,9 +528,7 @@ class SbaUjiController extends Controller
 
         $normalizeText = static function (string $val): string {
             $lower = mb_strtolower(trim($val), 'UTF-8');
-            // Hapus tanda baca di awal/akhir kata/kalimat (titik, koma, tanda kutip, kurung, dll.)
             $stripped = preg_replace('/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/u', '', $lower);
-            // Samakan spasi berlebih di tengah menjadi satu spasi
             return trim((string) preg_replace('/\s+/u', ' ', (string) $stripped));
         };
 
@@ -400,7 +538,6 @@ class SbaUjiController extends Controller
         foreach ($kunciVariants as $kunci) {
             $kunciNum = $normalizeNumber($kunci);
 
-            // Jalur 1: Pencocokan Numerik Eksak
             if ($kunciNum !== null) {
                 if ($siswaNum !== null && abs($siswaNum - $kunciNum) < 1e-9) {
                     return true;
@@ -408,7 +545,6 @@ class SbaUjiController extends Controller
                 continue;
             }
 
-            // Jalur 2: Pencocokan Teks Ternormalisasi Eksak
             $kunciTextNorm = $normalizeText($kunci);
             if ($kunciTextNorm !== '' && $siswaTextNorm === $kunciTextNorm) {
                 return true;
@@ -500,9 +636,8 @@ class SbaUjiController extends Controller
     public function catatPelanggaran(Request $request, $uji_id)
     {
         $hasilId = session('sba_hasil_id') ?? $request->input('hasil_id');
-        $uji = Uji::with('soals')->findOrFail($uji_id);
+        $uji = $this->getCachedUjiWithSoals((int) $uji_id) ?? Uji::with('soals')->findOrFail($uji_id);
 
-        // Jika mode Open Book aktif, abaikan seluruh pencatatan pelanggaran
         if ($uji->open_book) {
             return response()->json([
                 'status'  => 'ignored',
@@ -532,7 +667,6 @@ class SbaUjiController extends Controller
         $hasil->update(['catatan_pelanggaran' => $catatan]);
 
         if ($pelanggaranSekarang >= $uji->toleransi_pelanggaran) {
-            // Tetap hitung skor dari jawaban yang sudah masuk sebelum terkunci
             $skorTerkumpul = $this->hitungSkorOtomatis($uji, $hasil);
 
             $hasil->update([
@@ -562,7 +696,7 @@ class SbaUjiController extends Controller
     // ======================================================================
     public function selesaiUjian(Request $request, $uji_id)
     {
-        $uji = Uji::with('soals')->findOrFail($uji_id);
+        $uji = $this->getCachedUjiWithSoals((int) $uji_id) ?? Uji::with('soals')->findOrFail($uji_id);
         $hasilId = session('sba_hasil_id') ?? $request->input('hasil_id');
 
         $hasil = UjiHasil::with('jawabans')
@@ -575,7 +709,6 @@ class SbaUjiController extends Controller
                 ->with('error', 'Data sesi ujian tidak ditemukan.');
         }
 
-        // Jika sudah selesai (akibat double-tap / auto-submit bersamaan), langsung tampilkan hasil
         if (in_array($hasil->status_pengerjaan, ['selesai', 'final'])) {
             session()->forget(['sba_hasil_id', 'sba_uji_id', 'sba_kode_uji', 'sba_mode', 'sba_peserta_id', 'sba_peserta_nama']);
             return redirect()->route('sba.uji.selesai.tampil', ['uji_id' => $uji->id, 'hasil_id' => $hasil->id]);
@@ -586,22 +719,61 @@ class SbaUjiController extends Controller
                 ->with('error', 'Sesi ujian tidak valid atau dihentikan.');
         }
 
-        // Sinkronisasi jawaban esai terakhir jika dikirim melalui payload finalisasi
+        $validSoalMap = array_flip($uji->soals->pluck('id')->map(fn($id) => (int) $id)->all());
+        $finalSyncItems = [];
+
+        // 1. Sinkronisasi snapshot/antrean jawaban terakhir dari frontend (PG, PGK, BS, Esai)
+        $rawSnapshot = $request->input('jawaban_snapshot');
+        if (is_string($rawSnapshot) && $rawSnapshot !== '') {
+            $decodedSnapshot = json_decode($rawSnapshot, true);
+            if (is_array($decodedSnapshot)) {
+                foreach ($decodedSnapshot as $item) {
+                    if (!is_array($item)) {
+                        continue;
+                    }
+                    $sId = isset($item['uji_soal_id']) ? (int) $item['uji_soal_id'] : 0;
+                    if ($sId > 0 && isset($validSoalMap[$sId])) {
+                        $rawJawab = $item['jawaban'] ?? null;
+                        $finalSyncItems[$sId] = [
+                            'jawaban'   => is_array($rawJawab) ? json_encode($rawJawab) : $rawJawab,
+                            'ragu_ragu' => !empty($item['ragu_ragu']) ? 1 : 0,
+                        ];
+                    }
+                }
+            }
+        }
+
+        // 2. Kompatibilitas fallback jawaban_esai
         $jawabanEsaiMap = $request->input('jawaban_esai', []);
         if (is_array($jawabanEsaiMap)) {
-            $validSoalIds = $uji->soals->pluck('id')->map(fn($id) => (int) $id)->all();
             foreach ($jawabanEsaiMap as $soalIdKey => $teksEsai) {
                 $soalIdInt = (int) $soalIdKey;
-                if (in_array($soalIdInt, $validSoalIds, true)) {
-                    UjiJawaban::updateOrCreate(
-                        [
-                            'uji_hasil_id' => $hasil->id,
-                            'uji_soal_id'  => $soalIdInt,
-                        ],
-                        [
-                            'jawaban' => $teksEsai,
-                        ]
-                    );
+                if (isset($validSoalMap[$soalIdInt]) && !isset($finalSyncItems[$soalIdInt])) {
+                    $finalSyncItems[$soalIdInt] = [
+                        'jawaban'   => $teksEsai,
+                        'ragu_ragu' => null,
+                    ];
+                }
+            }
+        }
+
+        if (!empty($finalSyncItems)) {
+            $existingMap = $hasil->jawabans->keyBy('uji_soal_id');
+            foreach ($finalSyncItems as $soalIdInt => $syncData) {
+                $existing = $existingMap->get($soalIdInt);
+                if ($existing) {
+                    $updateFields = ['jawaban' => $syncData['jawaban']];
+                    if ($syncData['ragu_ragu'] !== null) {
+                        $updateFields['ragu_ragu'] = $syncData['ragu_ragu'];
+                    }
+                    $existing->update($updateFields);
+                } else {
+                    UjiJawaban::create([
+                        'uji_hasil_id' => $hasil->id,
+                        'uji_soal_id'  => $soalIdInt,
+                        'jawaban'      => $syncData['jawaban'],
+                        'ragu_ragu'    => $syncData['ragu_ragu'] ?? 0,
+                    ]);
                 }
             }
             $hasil->load('jawabans');
@@ -623,7 +795,7 @@ class SbaUjiController extends Controller
 
     public function tampilkanHasil($uji_id, $hasil_id)
     {
-        $uji = Uji::with('soals')->findOrFail($uji_id);
+        $uji = $this->getCachedUjiWithSoals((int) $uji_id) ?? Uji::with('soals')->findOrFail($uji_id);
         $hasil = UjiHasil::where('id', $hasil_id)->where('uji_id', $uji->id)->firstOrFail();
         $butuhPenilaianManual = $uji->butuhPenilaianManual();
 
