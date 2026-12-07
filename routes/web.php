@@ -276,6 +276,7 @@ Route::middleware(['auth'])->group(function () {
         Route::group(['prefix' => 'rekap-nilai', 'as' => 'rekap.', 'controller' => RekapNilaiController::class], function () {
             Route::get('/', 'index')->name('index');
             Route::post('/simpan', 'store')->name('store');
+            Route::get('/export-excel', 'exportExcel')->name('export_excel');
         });
     });
 

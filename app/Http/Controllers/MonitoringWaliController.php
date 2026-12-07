@@ -34,6 +34,47 @@ class MonitoringWaliController extends Controller
         return $aliases[$agama] ?? [$agama];
     }
 
+    /**
+     * Deteksi Tahun Ajaran Aktif berdasarkan database (Season / Eksekusi Kenaikan) dengan fallback kalender
+     */
+    private function resolveTahunAjaranAktif(): string
+    {
+        $activeSeasonTa = Season::where('is_active', 1)
+            ->orderBy('tahun_ajaran', 'desc')
+            ->value('tahun_ajaran');
+
+        if (!empty($activeSeasonTa)) {
+            return trim($activeSeasonTa);
+        }
+
+        $openSeasonTa = Season::where('is_open', 1)
+            ->orderBy('tahun_ajaran', 'desc')
+            ->value('tahun_ajaran');
+
+        if (!empty($openSeasonTa)) {
+            return trim($openSeasonTa);
+        }
+
+        $lastExecutedTa = DB::table('riwayat_kenaikan_kelas')
+            ->where('status_eksekusi', 'final')
+            ->whereNotNull('tahun_ajaran_baru')
+            ->where('tahun_ajaran_baru', '!=', '')
+            ->where('tahun_ajaran_baru', '!=', 'LULUS')
+            ->orderBy('tahun_ajaran_baru', 'desc')
+            ->value('tahun_ajaran_baru');
+
+        if (!empty($lastExecutedTa)) {
+            return trim($lastExecutedTa);
+        }
+
+        $tahunSekarang = date('Y');
+        $bulanSekarang = date('n');
+
+        return ($bulanSekarang < 7)
+            ? ($tahunSekarang - 1) . '/' . $tahunSekarang
+            : $tahunSekarang . '/' . ($tahunSekarang + 1);
+    }
+
     public function index(Request $request)
     {
         $periode = $this->getPeriode($request);
@@ -431,30 +472,35 @@ class MonitoringWaliController extends Controller
     {
         $bulanSekarang = date('n');
         $tahunSekarang = date('Y');
+        $taAktif       = $this->resolveTahunAjaranAktif();
         
         if ($bulanSekarang >= 7) {
             $semDefault = 'Ganjil';
-            $taDefault  = $tahunSekarang . '/' . ($tahunSekarang + 1);
         } else {
             $semDefault = 'Genap';
-            $taDefault  = ($tahunSekarang - 1) . '/' . $tahunSekarang;
         }
 
-        $tahun_ajaran = $request->tahun_ajaran ?? $taDefault;
+        $tahun_ajaran = trim($request->tahun_ajaran ?? $taAktif);
         $semester     = $request->semester ?? $semDefault;
         
         $tahunAjaranList = [];
         for ($t = $tahunSekarang - 2; $t <= $tahunSekarang + 1; $t++) {
             $tahunAjaranList[] = $t . '/' . ($t + 1);
         }
+        if (!in_array($taAktif, $tahunAjaranList, true)) {
+            $tahunAjaranList[] = $taAktif;
+        }
+        rsort($tahunAjaranList);
 
         return compact('tahun_ajaran', 'semester', 'tahunAjaranList');
     }
 
     private function hitungMonitoringData($listKelas, $periode, $bobotInfo = null)
     {
-        $tahun_ajaran = $periode['tahun_ajaran'];
-        $semester = $periode['semester'];
+        $tahun_ajaran = trim($periode['tahun_ajaran']);
+        $semester     = $periode['semester'];
+        $taAktif      = $this->resolveTahunAjaranAktif();
+        $isTahunAktif = ($tahun_ajaran === $taAktif);
         
         $smtInt = ($semester == 'Ganjil' || $semester == '1') ? 1 : 2;
 
@@ -469,17 +515,100 @@ class MonitoringWaliController extends Controller
         $batasMinimal = $bobotInfo ? (int) $bobotInfo->jumlah_sumatif : 3;
 
         foreach ($listKelas as $k) {
-            $siswaCollection = DB::table('siswa')
-                ->leftJoin('detail_siswa', 'siswa.id_siswa', '=', 'detail_siswa.id_siswa')
-                ->where('siswa.id_kelas', $k->id_kelas)
-                ->where('siswa.status', 'aktif')
-                ->select('siswa.id_siswa', 'siswa.nama_siswa', 'siswa.nisn', 'detail_siswa.agama')
-                ->orderBy('siswa.nama_siswa')
-                ->get();
+            // =====================================================================
+            // A. RESOLUSI DAFTAR SISWA (TAHUN AKTIF VS ARSIP TAHUN LAMPAU)
+            // =====================================================================
+            if ($isTahunAktif) {
+                $siswaCollection = DB::table('siswa')
+                    ->leftJoin('detail_siswa', 'siswa.id_siswa', '=', 'detail_siswa.id_siswa')
+                    ->where('siswa.id_kelas', $k->id_kelas)
+                    ->where('siswa.status', 'aktif')
+                    ->select('siswa.id_siswa', 'siswa.nama_siswa', 'siswa.nisn', 'detail_siswa.agama')
+                    ->orderBy('siswa.nama_siswa')
+                    ->get();
+            } else {
+                $riwayatIds = DB::table('riwayat_kenaikan_kelas')
+                    ->where('id_kelas_lama', $k->id_kelas)
+                    ->where('tahun_ajaran_lama', $tahun_ajaran)
+                    ->pluck('id_siswa');
+
+                $snapshotRapor = DB::table('nilai_akhir_rapor')
+                    ->where('id_kelas', $k->id_kelas)
+                    ->where('semester', $smtInt)
+                    ->where('tahun_ajaran', $tahun_ajaran)
+                    ->get()
+                    ->keyBy('id_siswa');
+
+                $nilaiAkhirSiswaIds = DB::table('nilai_akhir')
+                    ->where('id_kelas', $k->id_kelas)
+                    ->where('semester', $smtInt)
+                    ->where('tahun_ajaran', $tahun_ajaran)
+                    ->pluck('id_siswa');
+
+                $sumatifSiswaIds = DB::table('sumatif')
+                    ->where('id_kelas', $k->id_kelas)
+                    ->where('semester', $smtInt)
+                    ->where('tahun_ajaran', $tahun_ajaran)
+                    ->pluck('id_siswa');
+
+                $projectSiswaIds = DB::table('project')
+                    ->where('id_kelas', $k->id_kelas)
+                    ->where('semester', $smtInt)
+                    ->where('tahun_ajaran', $tahun_ajaran)
+                    ->pluck('id_siswa');
+
+                $catatanSiswaIds = DB::table('catatan')
+                    ->where('id_kelas', $k->id_kelas)
+                    ->where('semester', $smtInt)
+                    ->where('tahun_ajaran', $tahun_ajaran)
+                    ->pluck('id_siswa');
+
+                $allSiswaIds = collect()
+                    ->merge($riwayatIds)
+                    ->merge($snapshotRapor->keys())
+                    ->merge($nilaiAkhirSiswaIds)
+                    ->merge($sumatifSiswaIds)
+                    ->merge($projectSiswaIds)
+                    ->merge($catatanSiswaIds)
+                    ->unique()
+                    ->values();
+
+                $masterSiswaMap = collect();
+                if ($allSiswaIds->isNotEmpty()) {
+                    $masterSiswaMap = DB::table('siswa')
+                        ->leftJoin('detail_siswa', 'siswa.id_siswa', '=', 'detail_siswa.id_siswa')
+                        ->whereIn('siswa.id_siswa', $allSiswaIds)
+                        ->select('siswa.id_siswa', 'siswa.nama_siswa', 'siswa.nisn', 'detail_siswa.agama')
+                        ->get()
+                        ->keyBy('id_siswa');
+                }
+
+                $siswaCollection = $allSiswaIds->map(function ($id_siswa) use ($masterSiswaMap, $snapshotRapor) {
+                    $master = $masterSiswaMap->get($id_siswa);
+                    $snap   = $snapshotRapor->get($id_siswa);
+
+                    if (!$master && !$snap) {
+                        return null;
+                    }
+
+                    return (object) [
+                        'id_siswa'   => $id_siswa,
+                        'nama_siswa' => $snap->nama_siswa_snapshot ?? $master->nama_siswa ?? 'Data Siswa Terhapus',
+                        'nisn'       => $snap->nisn_snapshot ?? $master->nisn ?? '-',
+                        'agama'      => $master->agama ?? null,
+                    ];
+                })
+                ->filter()
+                ->sortBy('nama_siswa', SORT_NATURAL | SORT_FLAG_CASE)
+                ->values();
+            }
 
             $totalSiswaKelas = $siswaCollection->count();
             if ($totalSiswaKelas == 0) continue; 
 
+            // =====================================================================
+            // B. RESOLUSI DAFTAR MATA PELAJARAN DI KELAS
+            // =====================================================================
             $pembelajaran = Pembelajaran::with(['mapel' => function ($q) {
                     $q->where('is_active', 1);
                 }, 'guru']) 
@@ -490,7 +619,46 @@ class MonitoringWaliController extends Controller
                 if (!$item->mapel) return null;
                 $item->mapel->nama_guru_pengampu = $item->guru->nama_guru ?? 'Belum diset';
                 return $item->mapel;
-            })->filter()->sortBy([['kategori', 'asc'], ['urutan', 'asc']]);
+            })->filter();
+
+            // Jika tahun ajaran lampau, pastikan mapel dari snapshot nilai_akhir periode tersebut tetap terbaca
+            if (!$isTahunAktif) {
+                $snapshotMapelRows = DB::table('nilai_akhir')
+                    ->where('id_kelas', $k->id_kelas)
+                    ->where('semester', $smtInt)
+                    ->where('tahun_ajaran', $tahun_ajaran)
+                    ->leftJoin('mata_pelajaran', 'nilai_akhir.id_mapel', '=', 'mata_pelajaran.id_mapel')
+                    ->select(
+                        'nilai_akhir.id_mapel',
+                        'nilai_akhir.nama_mapel_snapshot',
+                        'nilai_akhir.nama_guru_snapshot',
+                        'mata_pelajaran.nama_mapel as master_nama_mapel',
+                        'mata_pelajaran.agama_khusus',
+                        'mata_pelajaran.kategori',
+                        'mata_pelajaran.urutan'
+                    )
+                    ->get()
+                    ->unique('id_mapel');
+
+                if ($snapshotMapelRows->isNotEmpty()) {
+                    $existingMapelIds = $mapelDiKelas->pluck('id_mapel')->toArray();
+
+                    foreach ($snapshotMapelRows as $sm) {
+                        if (!in_array($sm->id_mapel, $existingMapelIds)) {
+                            $mapelDiKelas->push((object) [
+                                'id_mapel'           => $sm->id_mapel,
+                                'nama_mapel'         => $sm->nama_mapel_snapshot ?? $sm->master_nama_mapel ?? 'Mapel Terhapus',
+                                'agama_khusus'       => $sm->agama_khusus ?? null,
+                                'kategori'           => $sm->kategori ?? 1,
+                                'urutan'             => $sm->urutan ?? 99,
+                                'nama_guru_pengampu' => $sm->nama_guru_snapshot ?? 'Belum diset',
+                            ]);
+                        }
+                    }
+                }
+            }
+
+            $mapelDiKelas = $mapelDiKelas->sortBy([['kategori', 'asc'], ['urutan', 'asc']])->values();
 
             $detailMapel = [];
             $kelasMapelTotalHitung = 0;
@@ -630,13 +798,22 @@ class MonitoringWaliController extends Controller
                 $f = $finalRaporList->get($s->id_siswa);
                 $ekskulSiswa = $allEkskulValues->get($s->id_siswa);
 
-                $isiCatatan = $c->catatan_wali_kelas ?? null;
+                $isiCatatan = $c->catatan_wali_kelas ?? ($f->catatan_wali_kelas ?? null);
                 $rawExists = !empty($isiCatatan) && trim((string)$isiCatatan) !== '' && trim((string)$isiCatatan) !== '-';
 
                 $ekskulFormatted = [];
                 if ($ekskulSiswa && $ekskulSiswa->isNotEmpty()) {
                     foreach ($ekskulSiswa as $ex) {
                         $ekskulFormatted[] = "• <b>{$ex->nama_ekskul}</b> ({$ex->predikat})";
+                    }
+                } elseif ($f && !empty($f->data_ekskul)) {
+                    $decodedEkskul = json_decode($f->data_ekskul, true);
+                    if (is_array($decodedEkskul) && !empty($decodedEkskul)) {
+                        foreach ($decodedEkskul as $ex) {
+                            $ekskulFormatted[] = "• <b>{$ex['nama']}</b> ({$ex['predikat']})";
+                        }
+                    } else {
+                        $ekskulFormatted[] = "<span class='text-muted text-xs'>- Tidak ada ekskul -</span>";
                     }
                 } else {
                     $ekskulFormatted[] = "<span class='text-muted text-xs'>- Tidak ada ekskul -</span>";
@@ -649,12 +826,12 @@ class MonitoringWaliController extends Controller
                     $statusCatatan = 'ready'; 
                 } else {
                     $isDifferent = (
-                        (int)($c->sakit ?? 0) !== (int)($f->sakit ?? 0) ||
-                        (int)($c->ijin ?? 0)  !== (int)($f->ijin ?? 0)  || 
-                        (int)($c->alpha ?? 0) !== (int)($f->alpha ?? 0) ||
-                        trim((string)($c->catatan_wali_kelas ?? '-')) !== trim((string)($f->catatan_wali_kelas ?? '-')) ||
-                        trim((string)($c->kokurikuler ?? '-'))    !== trim((string)($f->kokurikuler ?? '-')) ||
-                        trim((string)($c->status_kenaikan ?? 'proses')) !== trim((string)($f->status_kenaikan ?? 'proses'))
+                        (int)($c->sakit ?? $f->sakit ?? 0) !== (int)($f->sakit ?? 0) ||
+                        (int)($c->ijin ?? $f->ijin ?? 0)  !== (int)($f->ijin ?? 0)  || 
+                        (int)($c->alpha ?? $f->alpha ?? 0) !== (int)($f->alpha ?? 0) ||
+                        trim((string)($c->catatan_wali_kelas ?? $f->catatan_wali_kelas ?? '-')) !== trim((string)($f->catatan_wali_kelas ?? '-')) ||
+                        trim((string)($c->kokurikuler ?? $f->kokurikuler ?? '-'))    !== trim((string)($f->kokurikuler ?? '-')) ||
+                        trim((string)($c->status_kenaikan ?? $f->status_kenaikan ?? 'proses')) !== trim((string)($f->status_kenaikan ?? 'proses'))
                     );
                     
                     if ($isDifferent) {
@@ -670,19 +847,26 @@ class MonitoringWaliController extends Controller
                     }
                 }
 
+                $sakitVal      = $c->sakit ?? $f->sakit ?? 0;
+                $ijinVal       = $c->ijin ?? $f->ijin ?? 0;
+                $alphaVal      = $c->alpha ?? $f->alpha ?? 0;
+                $kokurikuler   = $c->kokurikuler ?? $f->kokurikuler ?? '-';
+                $catatanWali   = $c->catatan_wali_kelas ?? $f->catatan_wali_kelas ?? '-';
+                $statusNaik    = $c->status_kenaikan ?? $f->status_kenaikan ?? null;
+
                 $detailCatatan[] = [
-                    'nama_siswa' => $s->nama_siswa,
-                    'nisn'       => $s->nisn,
-                    'kokurikuler_short'=> \Illuminate\Support\Str::limit($c->kokurikuler ?? '-', 30), 
-                    'kokurikuler_full' => $c->kokurikuler ?? '-',
-                    'ekskul_html'=> implode('<br>', $ekskulFormatted), 
-                    'sakit'      => $c->sakit ?? 0, 
-                    'ijin'       => $c->ijin ?? 0, 
-                    'alpha'      => $c->alpha ?? 0, 
-                    'catatan_short' => \Illuminate\Support\Str::limit($c->catatan_wali_kelas ?? '-', 30), 
-                    'catatan_full'  => $c->catatan_wali_kelas ?? '-',
-                    'status_kenaikan' => $c->status_kenaikan ?? null,
-                    'status'     => $statusCatatan
+                    'nama_siswa'        => $s->nama_siswa,
+                    'nisn'              => $s->nisn,
+                    'kokurikuler_short' => \Illuminate\Support\Str::limit($kokurikuler, 30), 
+                    'kokurikuler_full'  => $kokurikuler,
+                    'ekskul_html'       => implode('<br>', $ekskulFormatted), 
+                    'sakit'             => $sakitVal, 
+                    'ijin'              => $ijinVal, 
+                    'alpha'             => $alphaVal, 
+                    'catatan_short'     => \Illuminate\Support\Str::limit($catatanWali, 30), 
+                    'catatan_full'      => $catatanWali,
+                    'status_kenaikan'   => $statusNaik,
+                    'status'            => $statusCatatan
                 ];
                 
                 if ($rawExists) $siswaAdaCatatan++;

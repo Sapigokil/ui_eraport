@@ -16,7 +16,6 @@
                         <div class="row align-items-center">
                             <div class="col-md-7 d-flex align-items-center mb-3 mb-md-0">
                                 <div class="icon icon-lg icon-shape bg-white shadow text-center border-radius-xl">
-                                    {{-- REVISI: Ganti Icon Bola jadi Icon Universal (Shapes/Layer) --}}
                                     <i class="fas fa-shapes text-primary text-xl opacity-10" aria-hidden="true"></i>
                                 </div>
                                 <div class="ms-3">
@@ -100,19 +99,37 @@
                         <div class="card border-radius-xl shadow-sm border border-light">
                             {{-- HEADER CARD --}}
                             <div class="card-header p-3 border-bottom bg-white border-radius-top-xl sticky-top" style="z-index: 10; top: 0;">
-                                <div class="d-flex justify-content-between align-items-center">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
                                     <div class="d-flex align-items-center">
                                         <div class="icon icon-md bg-gradient-success shadow-success text-center border-radius-md me-3">
                                             <i class="fas fa-users text-white text-sm"></i>
                                         </div>
                                         <div>
-                                            <h6 class="mb-0 text-dark font-weight-bold">Daftar Siswa {{ $kelas->find($filter_id_kelas)->nama_kelas }}</h6>
+                                            <h6 class="mb-0 text-dark font-weight-bold">
+                                                Daftar Siswa {{ $kelas->find($filter_id_kelas)->nama_kelas }}
+                                                @if($siswa_list->count() > 0)
+                                                    <span id="selectedCounter" class="badge bg-gray-200 text-dark ms-1 text-xxs">
+                                                        0 / {{ $siswa_list->count() }} dipilih
+                                                    </span>
+                                                @endif
+                                            </h6>
                                             <p class="text-xs text-secondary mb-0">Kelola keikutsertaan siswa di kelas ini.</p>
                                         </div>
                                     </div>
-                                    <button type="submit" class="btn bg-gradient-primary btn-sm mb-0 shadow-md">
-                                        <i class="fas fa-save me-1"></i> Simpan
-                                    </button>
+
+                                    <div class="d-flex align-items-center gap-2">
+                                        @if($siswa_list->count() > 0)
+                                            <button type="button" id="btnCheckAll" class="btn bg-gradient-success btn-sm mb-0 px-3">
+                                                <i class="fas fa-check-double me-1"></i> Pilih Semua
+                                            </button>
+                                            <button type="button" id="btnUncheckAll" class="btn bg-gradient-secondary btn-sm mb-0 px-3">
+                                                <i class="fas fa-times me-1"></i> Batal Pilih
+                                            </button>
+                                        @endif
+                                        <button type="submit" class="btn bg-gradient-primary btn-sm mb-0 shadow-md">
+                                            <i class="fas fa-save me-1"></i> Simpan
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                             
@@ -122,9 +139,20 @@
                                     <table class="table align-items-center mb-0 table-hover">
                                         <thead class="bg-gray-100">
                                             <tr>
-                                                {{-- REVISI: Tambah Kolom No --}}
                                                 <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 ps-4 py-3 text-center" width="5%">No</th>
-                                                <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 ps-2 text-center" width="60px">Pilih</th>
+                                                <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 ps-2 text-center" width="60px">
+                                                    @if($siswa_list->count() > 0)
+                                                        <div class="form-check d-flex justify-content-center align-items-center mb-0">
+                                                            <input class="form-check-input border border-secondary cursor-pointer"
+                                                                   type="checkbox"
+                                                                   id="checkAllHeader"
+                                                                   title="Pilih / Batal Pilih Semua"
+                                                                   style="width: 18px; height: 18px;">
+                                                        </div>
+                                                    @else
+                                                        Pilih
+                                                    @endif
+                                                </th>
                                                 <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 ps-2">Nama Siswa</th>
                                                 <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 ps-2">NIS / NISN</th>
                                             </tr>
@@ -134,7 +162,7 @@
                                                 @php
                                                     $isChecked = in_array($siswa->id_siswa, $registered_ids);
                                                 @endphp
-                                                <tr class="border-bottom {{ $isChecked ? 'bg-success-subtle' : '' }} transition-all">
+                                                <tr class="border-bottom {{ $isChecked ? 'bg-success-subtle' : '' }} transition-all siswa-row">
                                                     {{-- Kolom No --}}
                                                     <td class="text-center text-secondary text-xs font-weight-bold">
                                                         {{ $loop->iteration }}
@@ -143,7 +171,7 @@
                                                     {{-- Checkbox --}}
                                                     <td class="text-center">
                                                         <div class="form-check d-flex justify-content-center">
-                                                            <input class="form-check-input border border-secondary cursor-pointer" 
+                                                            <input class="form-check-input border border-secondary cursor-pointer siswa-checkbox" 
                                                                    type="checkbox" 
                                                                    name="siswa_ids[]" 
                                                                    value="{{ $siswa->id_siswa }}"
@@ -156,18 +184,16 @@
                                                     {{-- Nama Siswa (Klik nama trigger checkbox) --}}
                                                     <td onclick="document.getElementById('check_{{ $siswa->id_siswa }}').click();" class="cursor-pointer">
                                                         <div class="d-flex flex-column justify-content-center py-1">
-                                                            <h6 class="mb-0 text-sm {{ $isChecked ? 'text-success font-weight-bolder' : 'text-dark font-weight-normal' }} text-nowrap">
+                                                            <h6 class="mb-0 text-sm siswa-nama {{ $isChecked ? 'text-success font-weight-bolder' : 'text-dark font-weight-normal' }} text-nowrap">
                                                                 {{ $siswa->nama_siswa }}
                                                             </h6>
-                                                            @if($isChecked)
-                                                                <span class="text-xxs text-success font-weight-bold mt-1">
-                                                                    <i class="fas fa-check-circle me-1"></i> Terdaftar
-                                                                </span>
-                                                            @endif
+                                                            <span class="text-xxs text-success font-weight-bold mt-1 siswa-badge {{ $isChecked ? '' : 'd-none' }}">
+                                                                <i class="fas fa-check-circle me-1"></i> Terdaftar
+                                                            </span>
                                                         </div>
                                                     </td>
                                                     
-                                                    {{-- REVISI: NIS / NISN Tanpa Border --}}
+                                                    {{-- NIS / NISN --}}
                                                     <td class="text-sm text-secondary text-nowrap">
                                                         <span>{{ $siswa->nipd }}</span> 
                                                         / {{ $siswa->nisn }}
@@ -209,6 +235,91 @@
         <x-app.footer />
     </div>
 </main>
+
+{{-- Script Cek / Uncek Massal --}}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const checkboxes = document.querySelectorAll('.siswa-checkbox');
+    const checkAllHeader = document.getElementById('checkAllHeader');
+    const btnCheckAll = document.getElementById('btnCheckAll');
+    const btnUncheckAll = document.getElementById('btnUncheckAll');
+    const selectedCounter = document.getElementById('selectedCounter');
+
+    if (!checkboxes.length) return;
+
+    function syncRowUI(checkbox) {
+        const row = checkbox.closest('tr');
+        if (!row) return;
+        const namaEl = row.querySelector('.siswa-nama');
+        const badgeEl = row.querySelector('.siswa-badge');
+
+        if (checkbox.checked) {
+            row.classList.add('bg-success-subtle');
+            if (namaEl) {
+                namaEl.classList.remove('text-dark', 'font-weight-normal');
+                namaEl.classList.add('text-success', 'font-weight-bolder');
+            }
+            if (badgeEl) badgeEl.classList.remove('d-none');
+        } else {
+            row.classList.remove('bg-success-subtle');
+            if (namaEl) {
+                namaEl.classList.remove('text-success', 'font-weight-bolder');
+                namaEl.classList.add('text-dark', 'font-weight-normal');
+            }
+            if (badgeEl) badgeEl.classList.add('d-none');
+        }
+    }
+
+    function updateMasterState() {
+        const total = checkboxes.length;
+        const checkedCount = Array.from(checkboxes).filter(cb => cb.checked).length;
+
+        if (checkAllHeader) {
+            checkAllHeader.checked = checkedCount === total;
+            checkAllHeader.indeterminate = checkedCount > 0 && checkedCount < total;
+        }
+
+        if (selectedCounter) {
+            selectedCounter.textContent = `${checkedCount} / ${total} dipilih`;
+        }
+    }
+
+    function setAllCheckboxes(state) {
+        checkboxes.forEach(cb => {
+            cb.checked = state;
+            syncRowUI(cb);
+        });
+        updateMasterState();
+    }
+
+    if (checkAllHeader) {
+        checkAllHeader.addEventListener('change', function () {
+            setAllCheckboxes(this.checked);
+        });
+    }
+
+    if (btnCheckAll) {
+        btnCheckAll.addEventListener('click', function () {
+            setAllCheckboxes(true);
+        });
+    }
+
+    if (btnUncheckAll) {
+        btnUncheckAll.addEventListener('click', function () {
+            setAllCheckboxes(false);
+        });
+    }
+
+    checkboxes.forEach(cb => {
+        cb.addEventListener('change', function () {
+            syncRowUI(this);
+            updateMasterState();
+        });
+    });
+
+    updateMasterState();
+});
+</script>
 
 {{-- Custom CSS --}}
 <style>

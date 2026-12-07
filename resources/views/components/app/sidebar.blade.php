@@ -722,7 +722,7 @@
                     <div class="me-3 d-flex align-items-center justify-content-center" style="width: 25px;">
                         <i class="fas fa-user text-sm"></i>
                     </div>
-                    <span class="nav-link-text">Ubah Password</span>
+                    <span class="nav-link-text">Ubah Data Pengguna</span>
                 </a>
             </li>
             @endif

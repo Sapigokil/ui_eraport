@@ -62,9 +62,33 @@
                 </li>
 
                 {{-- 1. PROFILE PENGGUNA (Urutan ke-1 paling kanan) --}}
+                @php
+                    $authUser = auth()->user();
+                    $rawName = trim($authUser->guru->nama_guru ?? $authUser->name ?? 'User');
+                    // Hapus gelar belakang (setelah koma)
+                    $namaTanpaGelarBelakang = trim(explode(',', $rawName)[0]);
+                    // Pisahkan kata dan abaikan gelar depan umum
+                    $gelarDepan = ['dr.', 'drs.', 'dra.', 'prof.', 'ir.', 'h.', 'hj.', 'kh.', 'ust.', 'ustadz', 'ustadzah'];
+                    $kataNama = array_values(array_filter(preg_split('/\s+/', $namaTanpaGelarBelakang), function ($kata) use ($gelarDepan) {
+                        return !in_array(strtolower($kata), $gelarDepan);
+                    }));
+                    if (count($kataNama) >= 2) {
+                        $inisial = mb_strtoupper(mb_substr($kataNama[0], 0, 1) . mb_substr($kataNama[1], 0, 1));
+                    } elseif (count($kataNama) === 1) {
+                        $inisial = mb_strtoupper(mb_substr($kataNama[0], 0, 2));
+                    } else {
+                        $inisial = 'US';
+                    }
+                @endphp
                 <li class="nav-item ps-2 d-flex align-items-center">
-                    <a href="{{ route('profile.index') }}" class="nav-link text-body p-0">
-                        <img src="{{ asset('assets/img/team-2.jpg') }}" class="avatar avatar-sm" alt="avatar" />
+                    <a href="{{ route('profile.index') }}"
+                       class="nav-link text-body p-0 d-flex align-items-center"
+                       title="Profil Saya ({{ $rawName }})"
+                       data-bs-toggle="tooltip"
+                       data-bs-placement="bottom">
+                        <div class="avatar avatar-sm bg-gradient-primary rounded-circle d-flex align-items-center justify-content-center shadow-xs">
+                            <span class="text-white text-xs font-weight-bold" style="letter-spacing: 0.5px;">{{ $inisial }}</span>
+                        </div>
                     </a>
                 </li>
 

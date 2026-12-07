@@ -136,6 +136,8 @@ class SbaHasilController extends Controller
         $uji = Uji::with('soals')->findOrFail($uji_id);
         $this->authorizeUjiAccess($uji);
 
+        $this->closeExpiredSbaSessions(null, 10);
+
         $butuhPenilaianManual = $uji->butuhPenilaianManual();
         $jumlahPerluDinilai = $butuhPenilaianManual
             ? UjiHasil::where('uji_id', $uji->id)->where('status_pengerjaan', 'selesai')->count()

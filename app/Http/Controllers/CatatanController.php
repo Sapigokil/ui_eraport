@@ -8,9 +8,9 @@ use App\Models\Siswa;
 use App\Models\NilaiAkhir;
 use App\Models\SetKokurikuler;
 use App\Models\Season;
-use App\Models\NilaiEkskul; 
-use App\Exports\CatatanTemplateExport; 
-use App\Imports\CatatanImport;         
+use App\Models\NilaiEkskul;
+use App\Exports\CatatanTemplateExport;
+use App\Imports\CatatanImport;
 use Maatwebsite\Excel\Facades\Excel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
@@ -40,6 +40,143 @@ class CatatanController extends Controller
     }
 
     /**
+     * Deteksi Tahun Ajaran Aktif berdasarkan database (Season / Eksekusi Kenaikan) dengan fallback kalender
+     */
+    private function resolveTahunAjaranAktif(): string
+    {
+        $activeSeasonTa = Season::where('is_active', 1)
+            ->orderBy('tahun_ajaran', 'desc')
+            ->value('tahun_ajaran');
+
+        if (!empty($activeSeasonTa)) {
+            return trim($activeSeasonTa);
+        }
+
+        $openSeasonTa = Season::where('is_open', 1)
+            ->orderBy('tahun_ajaran', 'desc')
+            ->value('tahun_ajaran');
+
+        if (!empty($openSeasonTa)) {
+            return trim($openSeasonTa);
+        }
+
+        $lastExecutedTa = DB::table('riwayat_kenaikan_kelas')
+            ->where('status_eksekusi', 'final')
+            ->whereNotNull('tahun_ajaran_baru')
+            ->where('tahun_ajaran_baru', '!=', '')
+            ->where('tahun_ajaran_baru', '!=', 'LULUS')
+            ->orderBy('tahun_ajaran_baru', 'desc')
+            ->value('tahun_ajaran_baru');
+
+        if (!empty($lastExecutedTa)) {
+            return trim($lastExecutedTa);
+        }
+
+        $tahunSekarang = date('Y');
+        $bulanSekarang = date('n');
+
+        return ($bulanSekarang < 7)
+            ? ($tahunSekarang - 1) . '/' . $tahunSekarang
+            : $tahunSekarang . '/' . ($tahunSekarang + 1);
+    }
+
+    /**
+     * Resolusi Daftar Siswa per Kelas & Periode (Tahun Aktif vs Arsip Tahun Lampau)
+     */
+    private function resolveSiswaForCatatan($id_kelas, ?int $semesterInt, string $tahun_ajaran, bool $isTahunAktif)
+    {
+        if ($isTahunAktif) {
+            $query = Siswa::where('id_kelas', $id_kelas)
+                ->where('status', 'aktif')
+                ->orderBy('nama_siswa');
+
+            if ($tahun_ajaran && $semesterInt) {
+                $query->with(['catatan' => function ($q) use ($semesterInt, $tahun_ajaran) {
+                    $q->where('semester', $semesterInt)
+                      ->where('tahun_ajaran', $tahun_ajaran);
+                }]);
+            }
+
+            return $query->get();
+        }
+
+        // Tahun ajaran lampau: tarik dari riwayat kenaikan & snapshot transaksi kelas tersebut
+        $riwayatIds = DB::table('riwayat_kenaikan_kelas')
+            ->where('id_kelas_lama', $id_kelas)
+            ->where('tahun_ajaran_lama', $tahun_ajaran)
+            ->pluck('id_siswa');
+
+        $snapshotRaporMap = DB::table('nilai_akhir_rapor')
+            ->where('id_kelas', $id_kelas)
+            ->where('tahun_ajaran', $tahun_ajaran)
+            ->when($semesterInt, fn ($q) => $q->where('semester', $semesterInt))
+            ->orderBy('semester', 'desc')
+            ->get()
+            ->unique('id_siswa')
+            ->keyBy('id_siswa');
+
+        $catatanIds = DB::table('catatan')
+            ->where('id_kelas', $id_kelas)
+            ->where('tahun_ajaran', $tahun_ajaran)
+            ->when($semesterInt, fn ($q) => $q->where('semester', $semesterInt))
+            ->pluck('id_siswa');
+
+        $nilaiAkhirIds = DB::table('nilai_akhir')
+            ->where('id_kelas', $id_kelas)
+            ->where('tahun_ajaran', $tahun_ajaran)
+            ->when($semesterInt, fn ($q) => $q->where('semester', $semesterInt))
+            ->pluck('id_siswa');
+
+        $sumatifIds = DB::table('sumatif')
+            ->where('id_kelas', $id_kelas)
+            ->where('tahun_ajaran', $tahun_ajaran)
+            ->when($semesterInt, fn ($q) => $q->where('semester', $semesterInt))
+            ->pluck('id_siswa');
+
+        $projectIds = DB::table('project')
+            ->where('id_kelas', $id_kelas)
+            ->where('tahun_ajaran', $tahun_ajaran)
+            ->when($semesterInt, fn ($q) => $q->where('semester', $semesterInt))
+            ->pluck('id_siswa');
+
+        $allSiswaIds = collect()
+            ->merge($riwayatIds)
+            ->merge($snapshotRaporMap->keys())
+            ->merge($catatanIds)
+            ->merge($nilaiAkhirIds)
+            ->merge($sumatifIds)
+            ->merge($projectIds)
+            ->unique()
+            ->values();
+
+        if ($allSiswaIds->isEmpty()) {
+            return collect();
+        }
+
+        $query = Siswa::whereIn('id_siswa', $allSiswaIds);
+
+        if ($tahun_ajaran && $semesterInt) {
+            $query->with(['catatan' => function ($q) use ($semesterInt, $tahun_ajaran) {
+                $q->where('semester', $semesterInt)
+                  ->where('tahun_ajaran', $tahun_ajaran);
+            }]);
+        }
+
+        return $query->get()
+            ->map(function ($s) use ($snapshotRaporMap) {
+                $snap = $snapshotRaporMap->get($s->id_siswa);
+                if ($snap) {
+                    $s->nama_siswa = $snap->nama_siswa_snapshot ?? $s->nama_siswa;
+                    $s->nisn       = $snap->nisn_snapshot ?? $s->nisn;
+                    $s->nipd       = $snap->nipd_snapshot ?? $s->nipd;
+                }
+                return $s;
+            })
+            ->sortBy('nama_siswa', SORT_NATURAL | SORT_FLAG_CASE)
+            ->values();
+    }
+
+    /**
      * ==========================================
      * 1. AJAX PREREQUISITE CHECK (Lock Season)
      * ==========================================
@@ -50,59 +187,59 @@ class CatatanController extends Controller
 
         if (!$activeSeason) {
             return response()->json([
-                'status' => 'locked_season',
+                'status'  => 'locked_season',
                 'message' => '<strong>AKSES DITUTUP:</strong> Tidak ada Season (Tahun Ajaran) yang aktif di sistem.',
-                'season' => null
+                'season'  => null
             ]);
         }
 
         $seasonData = [
             'semester' => $activeSeason->semester == 1 ? 'Ganjil' : 'Genap',
-            'tahun' => $activeSeason->tahun_ajaran,
-            'status' => $activeSeason->is_open ? 'Terbuka' : 'Tertutup',
-            'is_open' => (bool)$activeSeason->is_open,
-            'start' => date('d/m/Y', strtotime($activeSeason->start_date)),
-            'end' => date('d/m/Y', strtotime($activeSeason->end_date))
+            'tahun'    => $activeSeason->tahun_ajaran,
+            'status'   => $activeSeason->is_open ? 'Terbuka' : 'Tertutup',
+            'is_open'  => (bool) $activeSeason->is_open,
+            'start'    => date('d/m/Y', strtotime($activeSeason->start_date)),
+            'end'      => date('d/m/Y', strtotime($activeSeason->end_date))
         ];
 
         if ($activeSeason->is_open == 0) {
             return response()->json([
-                'status' => 'locked_season',
+                'status'  => 'locked_season',
                 'message' => '<strong>AKSES DITUTUP SEMENTARA:</strong> Input catatan sedang dinonaktifkan oleh Administrator.',
-                'season' => $seasonData
+                'season'  => $seasonData
             ]);
         }
 
         $today = now()->format('Y-m-d');
         if ($today < $activeSeason->start_date) {
             return response()->json([
-                'status' => 'locked_season',
+                'status'  => 'locked_season',
                 'message' => "<strong>BELUM DIMULAI:</strong> Periode input catatan baru akan dibuka pada tanggal <strong>{$seasonData['start']}</strong>.",
-                'season' => $seasonData
+                'season'  => $seasonData
             ]);
         }
         if ($today > $activeSeason->end_date) {
             return response()->json([
-                'status' => 'locked_season',
+                'status'  => 'locked_season',
                 'message' => "<strong>PERIODE BERAKHIR:</strong> Batas waktu input catatan telah berakhir pada tanggal <strong>{$seasonData['end']}</strong>.",
-                'season' => $seasonData
+                'season'  => $seasonData
             ]);
         }
 
         if ($request->tahun_ajaran != $activeSeason->tahun_ajaran) {
             return response()->json([
-                'status' => 'locked_season',
+                'status'  => 'locked_season',
                 'message' => "<strong>TAHUN AJARAN TIDAK SESUAI:</strong> Sistem aktif untuk <strong>{$activeSeason->tahun_ajaran}</strong>. Anda memilih <strong>{$request->tahun_ajaran}</strong>.",
-                'season' => $seasonData
+                'season'  => $seasonData
             ]);
         }
 
         $semesterInputInt = $this->mapSemesterToInt($request->semester);
         if ($semesterInputInt != $activeSeason->semester) {
             return response()->json([
-                'status' => 'locked_season',
+                'status'  => 'locked_season',
                 'message' => "<strong>SEMESTER TIDAK SESUAI:</strong> Sistem aktif untuk Semester <strong>{$seasonData['semester']}</strong>. Anda memilih <strong>{$request->semester}</strong>.",
-                'season' => $seasonData
+                'season'  => $seasonData
             ]);
         }
 
@@ -119,16 +256,13 @@ class CatatanController extends Controller
      */
     public function inputCatatan(Request $request)
     {
-        // ==================================================
         // 1. IDENTIFIKASI ROLE (RBAC)
-        // ==================================================
         $user = Auth::user();
         $isGuru = !$user->hasAnyRole(['developer', 'admin_erapor', 'guru_erapor']);
 
         // 2. QUERY KELAS BERDASARKAN WALI KELAS
         $queryKelas = Kelas::orderBy('nama_kelas');
         if ($isGuru) {
-            // Jika Guru, cukup tampilkan kelas yang id_guru nya adalah dia sendiri
             $queryKelas->where('id_guru', $user->id_guru);
         }
         $kelas = $queryKelas->get();
@@ -140,62 +274,71 @@ class CatatanController extends Controller
                 return redirect()->route('walikelas.catatan.input')->with('error', 'Akses Ditolak! Anda bukan Wali Kelas untuk kelas tersebut.');
             }
         }
-        
-        // Inisialisasi variabel view
-        $set_kokurikuler = collect(); 
-        $siswa = collect();
-        $rapor = null;
-        $siswaTerpilih = null;
-        $templateKokurikuler = '';
-        $dataEkskulTersimpan = []; 
-        $isKelasBawah = false;
 
-        $semesterInt = $this->mapSemesterToInt($request->semester);
+        $taAktif      = $this->resolveTahunAjaranAktif();
+        $tahun_ajaran = trim($request->tahun_ajaran ?? $taAktif);
+        $isTahunAktif = ($tahun_ajaran === $taAktif);
+        $semesterInt  = $this->mapSemesterToInt($request->semester);
+
+        // Inisialisasi variabel view
+        $set_kokurikuler     = collect();
+        $siswa               = collect();
+        $rapor               = null;
+        $siswaTerpilih       = null;
+        $templateKokurikuler = '';
+        $dataEkskulTersimpan = [];
+        $isKelasBawah        = false;
+        $kelasTerpilih       = null;
 
         // 3. Load List Siswa & Konfigurasi Kelas
         if ($request->id_kelas) {
-            
-            // ---> LOGIKA PENENTUAN TINGKAT KELAS <---
-            $semuaKelas = Kelas::all()->map(function($k) {
+            $semuaKelas = Kelas::all()->map(function ($k) {
                 preg_match('/^\d+/', $k->nama_kelas, $matches);
-                $k->tingkat = !empty($matches) ? (int)$matches[0] : 0;
+                $k->tingkat = !empty($matches) ? (int) $matches[0] : 0;
                 return $k;
             });
-            
-            $maxTingkat = $semuaKelas->max('tingkat');
+
+            $maxTingkat    = $semuaKelas->max('tingkat');
             $kelasTerpilih = $semuaKelas->firstWhere('id_kelas', $request->id_kelas);
 
             if ($kelasTerpilih) {
                 $isKelasBawah = $kelasTerpilih->tingkat < $maxTingkat;
             }
 
-            // Load Data Siswa (Hanya Siswa Aktif)
-            $siswa = Siswa::where('id_kelas', $request->id_kelas)
-                ->where('status', 'aktif')
-                ->orderBy('nama_siswa');
-            
-            if($request->tahun_ajaran && $semesterInt) {
-                $siswa->with(['catatan' => function($q) use ($semesterInt, $request) {
-                    $q->where('semester', $semesterInt)
-                      ->where('tahun_ajaran', $request->tahun_ajaran);
-                }]);
-            }
-            $siswa = $siswa->get();
+            $siswa = $this->resolveSiswaForCatatan($request->id_kelas, $semesterInt, $tahun_ajaran, $isTahunAktif);
         }
 
         // 4. Jika Siswa Dipilih -> Load Data Detail untuk Form Input
         if ($request->id_kelas && $request->id_siswa && $request->tahun_ajaran && $semesterInt) {
-            
             $siswaTerpilih = Siswa::with('kelas')->find($request->id_siswa);
-            
-            // A. Ambil Template Kokurikuler Sesuai Tingkat Kelas
-            if ($siswaTerpilih && $siswaTerpilih->kelas) {
+
+            if ($siswaTerpilih && !$isTahunAktif) {
+                $snapSiswa = DB::table('nilai_akhir_rapor')
+                    ->where('id_siswa', $request->id_siswa)
+                    ->where('id_kelas', $request->id_kelas)
+                    ->where('tahun_ajaran', $tahun_ajaran)
+                    ->where('semester', $semesterInt)
+                    ->first();
+
+                if ($snapSiswa) {
+                    $siswaTerpilih->nama_siswa = $snapSiswa->nama_siswa_snapshot ?? $siswaTerpilih->nama_siswa;
+                    $siswaTerpilih->nisn       = $snapSiswa->nisn_snapshot ?? $siswaTerpilih->nisn;
+                    $siswaTerpilih->nipd       = $snapSiswa->nipd_snapshot ?? $siswaTerpilih->nipd;
+                }
+                if ($kelasTerpilih) {
+                    $siswaTerpilih->setRelation('kelas', $kelasTerpilih);
+                }
+            }
+
+            // A. Ambil Template Kokurikuler Sesuai Tingkat Kelas pada periode terpilih
+            $tingkatTarget = $kelasTerpilih->tingkat ?? ($siswaTerpilih->kelas->tingkat ?? null);
+            if ($tingkatTarget !== null) {
                 $id_guru_login = auth()->user()->id_guru ?? -1;
-                $set_kokurikuler = SetKokurikuler::where('tingkat', $siswaTerpilih->kelas->tingkat)
+                $set_kokurikuler = SetKokurikuler::where('tingkat', $tingkatTarget)
                     ->where('aktif', 1)
-                    ->where(function($query) use ($id_guru_login) {
-                        $query->where('id_guru', 0)                
-                              ->orWhere('id_guru', $id_guru_login); 
+                    ->where(function ($query) use ($id_guru_login) {
+                        $query->where('id_guru', 0)
+                              ->orWhere('id_guru', $id_guru_login);
                     })
                     ->get();
             }
@@ -203,34 +346,55 @@ class CatatanController extends Controller
             // B. Logic Template Otomatis berdasarkan Rata-rata Nilai Akhir
             $dataNilai = NilaiAkhir::where('id_siswa', $request->id_siswa)
                 ->where('semester', $semesterInt)
-                ->where('tahun_ajaran', $request->tahun_ajaran)
+                ->where('tahun_ajaran', $tahun_ajaran)
                 ->first();
-                
+
             $nilaiAkhir = $dataNilai ? $dataNilai->nilai_akhir : null;
-            $kategori = $this->getKategoriNilai($nilaiAkhir);
+            $kategori   = $this->getKategoriNilai($nilaiAkhir);
             $kelasLevel = $kelasTerpilih->tingkat ?? null;
 
             if ($kelasLevel && $kategori) {
                 $templateKokurikuler = config("catatan.template_kokurikuler.$kelasLevel.$kategori") ?? '';
-            }    
+            }
 
             // C. Ambil Data Catatan yang sudah tersimpan (Absensi & Narasi)
             $rapor = DB::table('catatan')
                 ->where('id_kelas', $request->id_kelas)
                 ->where('id_siswa', $request->id_siswa)
-                ->where('tahun_ajaran', $request->tahun_ajaran)
+                ->where('tahun_ajaran', $tahun_ajaran)
                 ->where('semester', $semesterInt)
                 ->first();
+
+            // Fallback ke snapshot rapor jika arsip catatan belum/tidak ada di tabel catatan
+            if (!$rapor && !$isTahunAktif) {
+                $snapRapor = DB::table('nilai_akhir_rapor')
+                    ->where('id_kelas', $request->id_kelas)
+                    ->where('id_siswa', $request->id_siswa)
+                    ->where('tahun_ajaran', $tahun_ajaran)
+                    ->where('semester', $semesterInt)
+                    ->first();
+
+                if ($snapRapor) {
+                    $rapor = (object) [
+                        'kokurikuler'        => $snapRapor->kokurikuler ?? '-',
+                        'sakit'              => $snapRapor->sakit ?? 0,
+                        'ijin'               => $snapRapor->ijin ?? 0,
+                        'alpha'              => $snapRapor->alpha ?? 0,
+                        'catatan_wali_kelas' => $snapRapor->catatan_wali_kelas ?? '-',
+                        'status_kenaikan'    => $snapRapor->status_kenaikan ?? 'proses',
+                    ];
+                }
+            }
 
             // D. Ambil Data Ekskul (READ ONLY dari nilai_ekskul)
             $dataEkskulTersimpan = DB::table('nilai_ekskul')
                 ->join('ekskul', 'nilai_ekskul.id_ekskul', '=', 'ekskul.id_ekskul')
                 ->where('nilai_ekskul.id_siswa', $request->id_siswa)
                 ->where('nilai_ekskul.semester', $semesterInt)
-                ->where('nilai_ekskul.tahun_ajaran', $request->tahun_ajaran)
+                ->where('nilai_ekskul.tahun_ajaran', $tahun_ajaran)
                 ->select('ekskul.nama_ekskul', 'nilai_ekskul.predikat', 'nilai_ekskul.keterangan')
                 ->get()
-                ->map(function($item) {
+                ->map(function ($item) {
                     return [
                         'nama_ekskul' => $item->nama_ekskul,
                         'predikat'    => $item->predikat,
@@ -238,27 +402,29 @@ class CatatanController extends Controller
                     ];
                 })
                 ->toArray();
-        } 
+        }
 
         return view('nilai.catatan', compact(
-            'kelas', 
-            'siswa', 
-            'rapor', 
-            'siswaTerpilih', 
+            'kelas',
+            'siswa',
+            'rapor',
+            'siswaTerpilih',
             'dataEkskulTersimpan',
-            'templateKokurikuler', 
+            'templateKokurikuler',
             'set_kokurikuler',
             'isGuru',
             'isKelasBawah'
         ));
     }
 
-    public function getSiswa($id_kelas)
+    public function getSiswa(Request $request, $id_kelas)
     {
-        return Siswa::where('id_kelas', $id_kelas)
-            ->where('status', 'aktif')
-            ->orderBy('nama_siswa')
-            ->get();
+        $taAktif      = $this->resolveTahunAjaranAktif();
+        $tahun_ajaran = trim($request->tahun_ajaran ?? $taAktif);
+        $isTahunAktif = ($tahun_ajaran === $taAktif);
+        $semesterInt  = $this->mapSemesterToInt($request->semester);
+
+        return $this->resolveSiswaForCatatan($id_kelas, $semesterInt, $tahun_ajaran, $isTahunAktif);
     }
 
     /**
@@ -273,7 +439,7 @@ class CatatanController extends Controller
         }
 
         $semesterInt = $this->mapSemesterToInt($request->semester);
-        
+
         $dataToUpdate = [
             'kokurikuler'        => $request->kokurikuler,
             'sakit'              => $request->sakit ?? 0,
@@ -309,44 +475,68 @@ class CatatanController extends Controller
     public function indexProgressCatatan(Request $request)
     {
         $kelasList = Kelas::orderBy('nama_kelas')->get();
-        
+        $taAktif   = $this->resolveTahunAjaranAktif();
+
         $query = DB::table('catatan')
-            ->join('siswa', 'catatan.id_siswa', '=', 'siswa.id_siswa')
-            ->where('siswa.status', 'aktif')
             ->select([
-                'catatan.id_kelas', 
-                'catatan.tahun_ajaran', 
+                'catatan.id_kelas',
+                'catatan.tahun_ajaran',
                 'catatan.semester',
-                DB::raw('COUNT(catatan.id_siswa) as total_siswa_dicatat')
+                DB::raw('COUNT(DISTINCT catatan.id_siswa) as total_siswa_dicatat')
             ])
             ->groupBy('catatan.id_kelas', 'catatan.tahun_ajaran', 'catatan.semester');
-        
+
         if ($request->id_kelas) $query->where('catatan.id_kelas', $request->id_kelas);
         if ($request->tahun_ajaran) $query->where('catatan.tahun_ajaran', $request->tahun_ajaran);
         if ($request->semester) {
             $semInt = $this->mapSemesterToInt($request->semester);
             if ($semInt) $query->where('catatan.semester', $semInt);
         }
-        
+
         $progressData = $query->get();
 
         $kelasMap = Kelas::pluck('nama_kelas', 'id_kelas');
-        $siswaPerKelas = Siswa::where('status', 'aktif')
-                              ->select('id_kelas', DB::raw('COUNT(*) as total'))
-                              ->groupBy('id_kelas')
-                              ->get()
-                              ->keyBy('id_kelas');
+        $siswaAktifPerKelas = Siswa::where('status', 'aktif')
+            ->select('id_kelas', DB::raw('COUNT(*) as total'))
+            ->groupBy('id_kelas')
+            ->get()
+            ->keyBy('id_kelas');
 
-        $progress = $progressData->map(function ($item) use ($kelasMap, $siswaPerKelas) {
-            $totalSiswa = $siswaPerKelas[$item->id_kelas]->total ?? 0;
+        $progress = $progressData->map(function ($item) use ($kelasMap, $siswaAktifPerKelas, $taAktif) {
+            if (trim($item->tahun_ajaran) === $taAktif) {
+                $totalSiswa = $siswaAktifPerKelas[$item->id_kelas]->total ?? 0;
+            } else {
+                $histIds = DB::table('riwayat_kenaikan_kelas')
+                    ->where('id_kelas_lama', $item->id_kelas)
+                    ->where('tahun_ajaran_lama', $item->tahun_ajaran)
+                    ->pluck('id_siswa')
+                    ->merge(
+                        DB::table('nilai_akhir_rapor')
+                            ->where('id_kelas', $item->id_kelas)
+                            ->where('tahun_ajaran', $item->tahun_ajaran)
+                            ->where('semester', $item->semester)
+                            ->pluck('id_siswa')
+                    )
+                    ->merge(
+                        DB::table('catatan')
+                            ->where('id_kelas', $item->id_kelas)
+                            ->where('tahun_ajaran', $item->tahun_ajaran)
+                            ->where('semester', $item->semester)
+                            ->pluck('id_siswa')
+                    )
+                    ->unique();
+
+                $totalSiswa = $histIds->count();
+            }
+
             return [
-                'nama_kelas' => $kelasMap[$item->id_kelas] ?? 'Kelas Dihapus',
+                'nama_kelas'   => $kelasMap[$item->id_kelas] ?? 'Kelas Dihapus',
                 'tahun_ajaran' => $item->tahun_ajaran,
-                'semester' => $item->semester == 1 ? 'Ganjil' : 'Genap',
-                'dicatat' => $item->total_siswa_dicatat,
-                'total_siswa' => $totalSiswa,
-                'persen' => $totalSiswa > 0 ? round(($item->total_siswa_dicatat / $totalSiswa) * 100) : 0,
-                'id_kelas' => $item->id_kelas, 
+                'semester'     => $item->semester == 1 ? 'Ganjil' : 'Genap',
+                'dicatat'      => $item->total_siswa_dicatat,
+                'total_siswa'  => $totalSiswa,
+                'persen'       => $totalSiswa > 0 ? round(($item->total_siswa_dicatat / $totalSiswa) * 100) : 0,
+                'id_kelas'     => $item->id_kelas,
             ];
         });
 
@@ -361,30 +551,32 @@ class CatatanController extends Controller
     public function downloadTemplate(Request $request)
     {
         $request->validate([
-            'id_kelas' => 'required|exists:kelas,id_kelas',
-            'semester' => 'required',
+            'id_kelas'     => 'required|exists:kelas,id_kelas',
+            'semester'     => 'required',
             'tahun_ajaran' => 'required',
         ]);
 
+        $taAktif      = $this->resolveTahunAjaranAktif();
+        $tahun_ajaran = trim($request->tahun_ajaran);
+        $isTahunAktif = ($tahun_ajaran === $taAktif);
+        $semesterInt  = $this->mapSemesterToInt($request->semester);
+
         $kelas = Kelas::find($request->id_kelas);
-        $siswa = Siswa::where('id_kelas', $request->id_kelas)
-            ->where('status', 'aktif')
-            ->orderBy('nama_siswa')
-            ->get();
+        $siswa = $this->resolveSiswaForCatatan($request->id_kelas, $semesterInt, $tahun_ajaran, $isTahunAktif);
 
         if ($siswa->isEmpty()) {
-            return back()->with('error', 'Tidak ada siswa aktif ditemukan. Template tidak dapat dibuat.');
+            return back()->with('error', 'Tidak ada siswa ditemukan. Template tidak dapat dibuat.');
         }
 
         $fileName = 'Template_Catatan_Wali_' . str_replace(' ', '_', $kelas->nama_kelas) . '.xlsx';
-        
+
         return Excel::download(new CatatanTemplateExport(
             $request->all(),
             $siswa,
             $kelas
         ), $fileName);
     }
-    
+
     /**
      * ==========================================
      * 6. IMPORT EXCEL
@@ -397,12 +589,12 @@ class CatatanController extends Controller
         }
 
         $request->validate([
-            'file_excel' => 'required|file|mimes:xlsx,xls',
-            'id_kelas' => 'required|exists:kelas,id_kelas',
-            'semester' => 'required',
+            'file_excel'   => 'required|file|mimes:xlsx,xls',
+            'id_kelas'     => 'required|exists:kelas,id_kelas',
+            'semester'     => 'required',
             'tahun_ajaran' => 'required',
         ]);
-        
+
         $filters = $request->only(['id_kelas', 'semester', 'tahun_ajaran']);
 
         try {

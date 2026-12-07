@@ -11,11 +11,19 @@ return [
     |
     */
 
-    'current_version' => '1.0.30',
+    'current_version' => '1.0.31',
     
-    'last_updated' => '2026-11-25',
+    'last_updated' => '2026-12-7',
 
     'changelog' => [
+        [
+            'version' => '1.0.31',
+            'date'    => '2026-12-7',
+            'notes'   => [
+                'Bug Fix, Data Siswa untuk Tahun ajaran sebelumnya tidak muncul di halaman ',
+                'Optimasi Sistem',
+            ],
+        ],
         [
             'version' => '1.0.30',
             'date'    => '2026-11-25',

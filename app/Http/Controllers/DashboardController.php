@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use App\Traits\AuthorizesSbaAccess;
 use App\Models\Siswa;
 use App\Models\Guru;
 use App\Models\Kelas;
@@ -21,6 +22,8 @@ use Illuminate\Support\Facades\Schema;
 
 class DashboardController extends Controller
 {
+    use AuthorizesSbaAccess;
+    
     public function index(Request $request)
     {
         // =========================================================
@@ -118,6 +121,7 @@ class DashboardController extends Controller
         ];
 
         if ($isSbaActive) {
+            $this->closeExpiredSbaSessions(null, 10);
             $now = now();
             $canViewAllSba = $user->can('sba.view_all');
             $currentUserId = $user->id;

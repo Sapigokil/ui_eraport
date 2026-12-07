@@ -13,9 +13,19 @@
         <div class="card shadow-sm border mb-4">
             <div class="card-body p-3">
                 <form action="{{ route('rapornilai.cover.index') }}" method="GET" class="row g-3 align-items-end">
-                    <div class="col-md-10">
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold text-xs text-uppercase text-secondary">Tahun Ajaran</label>
+                        <select name="tahun_ajaran" id="filter_tahun_ajaran" class="form-select border-secondary" onchange="this.form.submit()">
+                            @foreach($tahunAjaranList as $ta)
+                                <option value="{{ $ta }}" {{ request('tahun_ajaran', $tahun_ajaran) == $ta ? 'selected' : '' }}>
+                                    {{ $ta }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="col-md-7">
                         <label class="form-label fw-bold text-xs text-uppercase text-secondary">Pilih Kelas</label>
-                        <select name="id_kelas" class="form-select border-secondary" required onchange="this.form.submit()">
+                        <select name="id_kelas" id="filter_id_kelas" class="form-select border-secondary" required onchange="this.form.submit()">
                             <option value="">-- Pilih Kelas untuk Menampilkan Daftar Siswa --</option>
                             @foreach($kelas as $k)
                                 <option value="{{ $k->id_kelas }}" {{ request('id_kelas', $id_kelas) == $k->id_kelas ? 'selected' : '' }}>
@@ -39,8 +49,13 @@
                     <div class="card-header p-3 bg-white border-bottom">
                         <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
                             <div>
-                                <h6 class="mb-0 text-dark font-weight-bold"><i class="fas fa-book-open me-2"></i> Daftar Cetak Cover Kelas {{ $kelasAktif->nama_kelas }}</h6>
-                                <span class="text-xs text-secondary">Total: {{ count($siswaList) }} Siswa Aktif</span>
+                                <h6 class="mb-0 text-dark font-weight-bold">
+                                    <i class="fas fa-book-open me-2"></i> Daftar Cetak Cover Kelas {{ $kelasAktif->nama_kelas }}
+                                    <span class="badge bg-gradient-secondary ms-1">TA {{ $tahun_ajaran }}</span>
+                                </h6>
+                                <span class="text-xs text-secondary">
+                                    Total: {{ count($siswaList) }} Siswa {{ $isTahunAktif ? 'Aktif' : '(Arsip Tahun Ajaran)' }}
+                                </span>
                             </div>
                             
                             <div class="d-flex align-items-center gap-2">
@@ -94,7 +109,7 @@
                                     <tr>
                                         <td colspan="4" class="text-center py-5 text-secondary">
                                             <i class="fas fa-users-slash fa-2x mb-3 opacity-5"></i><br>
-                                            Tidak ada data siswa ditemukan di kelas ini.
+                                            Tidak ada data siswa ditemukan pada kelas dan tahun ajaran ini.
                                         </td>
                                     </tr>
                                     @endforelse
@@ -111,7 +126,7 @@
                 <i class="fas fa-address-book fa-lg opacity-10" aria-hidden="true"></i>
             </div>
             <h5 class="mt-2">Pilih Kelas Terlebih Dahulu</h5>
-            <p class="text-sm text-secondary">Gunakan filter di atas untuk memuat daftar siswa yang akan dicetak Cover-nya.</p>
+            <p class="text-sm text-secondary">Gunakan filter tahun ajaran dan kelas di atas untuk memuat daftar siswa yang akan dicetak Cover-nya.</p>
         </div>
         @endif
 
@@ -119,19 +134,22 @@
     <x-app.footer />
 </main>
 
-{{-- JAVASCRIPT UNTUK INJEKSI TANGGAL CETAK --}}
+{{-- JAVASCRIPT UNTUK INJEKSI TANGGAL CETAK & TAHUN AJARAN --}}
 <script>
     function cetakMassal(e, idKelas) {
         e.preventDefault();
         let tgl = document.getElementById('tanggal_cetak').value;
-        let url = `{{ route('rapornilai.cover.cetak_massal') }}?id_kelas=${idKelas}&tanggal_cetak=${tgl}`;
+        let ta  = encodeURIComponent(document.getElementById('filter_tahun_ajaran').value);
+        let url = `{{ route('rapornilai.cover.cetak_massal') }}?id_kelas=${idKelas}&tahun_ajaran=${ta}&tanggal_cetak=${tgl}`;
         window.open(url, '_blank');
     }
 
     function cetakSatuan(e, idSiswa) {
         e.preventDefault();
-        let tgl = document.getElementById('tanggal_cetak').value;
-        let url = `{{ route('rapornilai.cover.cetak_satuan', ':id') }}`.replace(':id', idSiswa) + `?tanggal_cetak=${tgl}`;
+        let tgl     = document.getElementById('tanggal_cetak').value;
+        let ta      = encodeURIComponent(document.getElementById('filter_tahun_ajaran').value);
+        let idKelas = document.getElementById('filter_id_kelas').value;
+        let url     = `{{ route('rapornilai.cover.cetak_satuan', ':id') }}`.replace(':id', idSiswa) + `?id_kelas=${idKelas}&tahun_ajaran=${ta}&tanggal_cetak=${tgl}`;
         window.open(url, '_blank');
     }
 </script>

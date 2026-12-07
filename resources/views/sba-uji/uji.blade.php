@@ -115,7 +115,7 @@
             color: #ffffff !important;
         }
 
-        /* Styling Media / Gambar Soal */
+        /* Styling Media / Gambar Soal & Kontrol Zoom / Reload */
         .soal-media-wrapper {
             background-color: #f8f6fc;
             border: 1px solid #e9e3f5;
@@ -123,6 +123,7 @@
             padding: 12px;
             margin-bottom: 20px;
             text-align: center;
+            position: relative;
         }
 
         .soal-media-img {
@@ -131,6 +132,150 @@
             object-fit: contain;
             border-radius: 8px;
             box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+            cursor: zoom-in;
+            transition: transform 0.18s ease, box-shadow 0.18s ease;
+        }
+
+        .soal-media-img:hover {
+            box-shadow: 0 6px 18px rgba(111, 66, 193, 0.22);
+        }
+
+        .option-media-box {
+            display: inline-flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 6px;
+            max-width: 100%;
+        }
+
+        .option-media-img {
+            max-height: 190px;
+            max-width: 100%;
+            object-fit: contain;
+            border-radius: 8px;
+            border: 1px solid #e9ecef;
+            background-color: #fff;
+            padding: 3px;
+            cursor: zoom-in;
+            transition: border-color 0.18s ease, box-shadow 0.18s ease;
+        }
+
+        .option-media-img:hover {
+            border-color: #6f42c1;
+            box-shadow: 0 4px 12px rgba(111, 66, 193, 0.18);
+        }
+
+        .media-action-bar {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 8px;
+        }
+
+        .btn-media-tool {
+            font-size: 0.74rem;
+            padding: 3px 10px;
+            border-radius: 8px;
+            background-color: #ffffff;
+            border: 1px solid #d8cef0;
+            color: #6f42c1;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            transition: all 0.15s ease;
+        }
+
+        .btn-media-tool:hover {
+            background-color: #6f42c1;
+            border-color: #6f42c1;
+            color: #ffffff;
+        }
+
+        .img-error-placeholder {
+            display: inline-flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 16px 20px;
+            border-radius: 10px;
+            border: 1.5px dashed #dc3545;
+            background-color: #fff5f5;
+            color: #842029;
+            font-size: 0.82rem;
+            max-width: 100%;
+        }
+
+        /* Modal Zoom Lightbox Ala Marketplace (In-DOM, Aman Anti-Cheat) */
+        .sba-zoom-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.92);
+            z-index: 9999;
+            display: none;
+            flex-direction: column;
+            backdrop-filter: blur(3px);
+        }
+
+        .sba-zoom-overlay.active {
+            display: flex;
+        }
+
+        .sba-zoom-topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 20px;
+            background: rgba(15, 23, 42, 0.85);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+            color: #ffffff;
+            z-index: 2;
+        }
+
+        .sba-zoom-stage {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            position: relative;
+            touch-action: none;
+            cursor: grab;
+        }
+
+        .sba-zoom-stage.is-dragging {
+            cursor: grabbing;
+        }
+
+        .sba-zoom-stage img {
+            max-width: 92vw;
+            max-height: 78vh;
+            object-fit: contain;
+            border-radius: 8px;
+            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+            background: #ffffff;
+            transform-origin: center center;
+            transition: transform 0.12s ease-out;
+            user-select: none;
+            -webkit-user-drag: none;
+        }
+
+        .sba-zoom-stage.is-dragging img {
+            transition: none;
+        }
+
+        .sba-zoom-controls {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            padding: 12px 16px;
+            background: rgba(15, 23, 42, 0.88);
+            border-top: 1px solid rgba(255, 255, 255, 0.12);
+            z-index: 2;
         }
 
         /* Custom Radio & Checkbox Opsi Jawaban (Ungu Konsisten) */
@@ -175,16 +320,6 @@
         .selected-option .option-badge {
             background-color: #6f42c1;
             color: #ffffff;
-        }
-
-        .option-media-img {
-            max-height: 190px;
-            max-width: 100%;
-            object-fit: contain;
-            border-radius: 8px;
-            border: 1px solid #e9ecef;
-            background-color: #fff;
-            padding: 3px;
         }
 
         /* Styling Pernyataan Benar / Salah (Satu Warna Ungu Netral + Ikon Radio) */
@@ -430,14 +565,14 @@
     <div id="section-ujian" class="d-none d-flex flex-column min-vh-100 w-100">
         
         <!-- NAVBAR HEAD (UNGU GRADASI) -->
-        <nav class="navbar navbar-expand navbar-cbt px-4 py-3 shadow-sm sticky-top">
+        <nav class="navbar navbar-expand navbar-cbt px-3 px-md-4 py-3 shadow-sm sticky-top">
             <div class="container-fluid">
-                <div class="d-flex align-items-center">
-                    <div class="bg-white text-sba-purple rounded-circle p-2 me-3 d-none d-md-block" style="width:40px; height:40px; text-align:center;">
+                <div class="d-flex align-items-center" style="min-width: 0;">
+                    <div class="bg-white text-sba-purple rounded-circle p-2 me-3 d-none d-md-block flex-shrink-0" style="width:40px; height:40px; text-align:center;">
                         <i class="fas fa-laptop-code"></i>
                     </div>
-                    <div>
-                        <h6 class="mb-0 fw-bold text-white fs-6">{{ $uji->judul }}</h6>
+                    <div class="text-truncate">
+                        <h6 class="mb-0 fw-bold text-white fs-6 text-truncate">{{ $uji->judul }}</h6>
                         <small class="text-white-50" style="font-size: 0.8rem;">
                             Peserta: <strong>{{ $namaPeserta }}</strong>
                             @if($uji->open_book)
@@ -446,12 +581,16 @@
                         </small>
                     </div>
                 </div>
-                <div class="d-flex align-items-center gap-2 gap-md-3">
-                    <span id="sync-status-badge" class="badge bg-white text-success px-2 py-2 rounded-3 shadow-sm d-none d-sm-inline-flex align-items-center gap-1" style="font-size: 0.75rem;">
-                        <i class="fas fa-cloud-check"></i> <span>Tersimpan</span>
+                <div class="d-flex align-items-center gap-2 gap-md-3 flex-shrink-0">
+                    <span id="sync-status-badge" class="badge bg-white text-success px-2 py-2 rounded-3 shadow-sm d-none d-md-inline-flex align-items-center gap-1" style="font-size: 0.75rem;">
+                        <i class="fas fa-check-circle"></i> <span>Tersimpan</span>
                     </span>
-                    <div class="bg-white text-dark px-3 py-2 rounded-3 shadow-sm fw-bold border">
-                        <i class="fas fa-clock text-danger me-2"></i><span id="timer-countdown">--:--:--</span>
+                    <button type="button" class="btn btn-light btn-sm px-2 px-md-3 py-2 rounded-3 shadow-sm fw-bold text-sba-purple d-inline-flex align-items-center gap-1" id="btnReloadHalaman" title="Muat Ulang Halaman Ujian (Jika Gambar / Halaman Gagal Dimuat)">
+                        <i class="fas fa-sync-alt"></i>
+                        <span class="d-none d-sm-inline">Muat Ulang</span>
+                    </button>
+                    <div class="bg-white text-dark px-2 px-md-3 py-2 rounded-3 shadow-sm fw-bold border">
+                        <i class="fas fa-clock text-danger me-1 me-md-2"></i><span id="timer-countdown">--:--:--</span>
                     </div>
                     <button type="button" class="btn btn-light btn-sm rounded-circle p-2" id="btnFullscreen" title="Mode Layar Penuh" style="width:38px; height:38px;">
                         <i class="fas fa-expand text-sba-purple"></i>
@@ -502,8 +641,28 @@
                                     
                                     {{-- 1. MEDIA GAMBAR SOAL (DITAMPILKAN SEBELUM TEKS SOAL) --}}
                                     @if(!empty($soal->media))
-                                        <div class="soal-media-wrapper">
-                                            <img src="{{ asset('storage/' . $soal->media) }}" alt="Gambar Soal {{ $index + 1 }}" class="soal-media-img">
+                                        <div class="soal-media-wrapper" data-media-container>
+                                            <img src="{{ asset('storage/' . $soal->media) }}"
+                                                 data-original-src="{{ asset('storage/' . $soal->media) }}"
+                                                 data-caption="Gambar Soal Nomor {{ $index + 1 }}"
+                                                 alt="Gambar Soal {{ $index + 1 }}"
+                                                 class="soal-media-img sba-zoomable-img">
+                                            <div class="img-error-placeholder d-none" data-error-box>
+                                                <span><i class="fas fa-image me-1"></i> Gambar soal gagal dimuat karena koneksi.</span>
+                                                <button type="button" class="btn btn-sm btn-danger px-3 rounded-3 btn-reload-single-img">
+                                                    <i class="fas fa-sync-alt me-1"></i> Muat Ulang Gambar
+                                                </button>
+                                            </div>
+                                            <div class="d-block" data-media-tools>
+                                                <div class="media-action-bar">
+                                                    <button type="button" class="btn-media-tool btn-open-zoom">
+                                                        <i class="fas fa-search-plus"></i> Perbesar Gambar
+                                                    </button>
+                                                    <button type="button" class="btn-media-tool btn-reload-single-img" title="Muat ulang gambar ini saja">
+                                                        <i class="fas fa-sync-alt"></i> Muat Ulang Gambar
+                                                    </button>
+                                                </div>
+                                            </div>
                                         </div>
                                     @endif
 
@@ -531,8 +690,26 @@
                                                                     <div class="math-render-area" style="line-height: 1.5;">{{ $opsiTeks }}</div>
                                                                 @endif
                                                                 @if(!empty($opsiMediaPath))
-                                                                    <div class="{{ $opsiTeks !== '' ? 'mt-2' : '' }}">
-                                                                        <img src="{{ asset('storage/' . $opsiMediaPath) }}" alt="Gambar Opsi {{ chr(65 + $optIndex) }}" class="option-media-img">
+                                                                    <div class="{{ $opsiTeks !== '' ? 'mt-2' : '' }} option-media-box" data-media-container>
+                                                                        <img src="{{ asset('storage/' . $opsiMediaPath) }}"
+                                                                             data-original-src="{{ asset('storage/' . $opsiMediaPath) }}"
+                                                                             data-caption="Soal {{ $index + 1 }} - Opsi {{ chr(65 + $optIndex) }}"
+                                                                             alt="Gambar Opsi {{ chr(65 + $optIndex) }}"
+                                                                             class="option-media-img sba-zoomable-img">
+                                                                        <div class="img-error-placeholder d-none" data-error-box>
+                                                                            <span><i class="fas fa-image me-1"></i> Gambar opsi gagal dimuat.</span>
+                                                                            <button type="button" class="btn btn-sm btn-danger px-2 py-1 rounded-3 btn-reload-single-img">
+                                                                                <i class="fas fa-sync-alt me-1"></i> Muat Ulang Gambar
+                                                                            </button>
+                                                                        </div>
+                                                                        <div class="media-action-bar mt-1" data-media-tools>
+                                                                            <button type="button" class="btn-media-tool btn-open-zoom">
+                                                                                <i class="fas fa-search-plus"></i> Perbesar
+                                                                            </button>
+                                                                            <button type="button" class="btn-media-tool btn-reload-single-img" title="Muat ulang gambar opsi ini">
+                                                                                <i class="fas fa-sync-alt"></i> Muat Ulang
+                                                                            </button>
+                                                                        </div>
                                                                     </div>
                                                                 @endif
                                                             </div>
@@ -563,8 +740,26 @@
                                                                     <div class="math-render-area" style="line-height: 1.5;">{{ $opsiTeks }}</div>
                                                                 @endif
                                                                 @if(!empty($opsiMediaPath))
-                                                                    <div class="{{ $opsiTeks !== '' ? 'mt-2' : '' }}">
-                                                                        <img src="{{ asset('storage/' . $opsiMediaPath) }}" alt="Gambar Opsi {{ chr(65 + $optIndex) }}" class="option-media-img">
+                                                                    <div class="{{ $opsiTeks !== '' ? 'mt-2' : '' }} option-media-box" data-media-container>
+                                                                        <img src="{{ asset('storage/' . $opsiMediaPath) }}"
+                                                                             data-original-src="{{ asset('storage/' . $opsiMediaPath) }}"
+                                                                             data-caption="Soal {{ $index + 1 }} - Opsi {{ chr(65 + $optIndex) }}"
+                                                                             alt="Gambar Opsi {{ chr(65 + $optIndex) }}"
+                                                                             class="option-media-img sba-zoomable-img">
+                                                                        <div class="img-error-placeholder d-none" data-error-box>
+                                                                            <span><i class="fas fa-image me-1"></i> Gambar opsi gagal dimuat.</span>
+                                                                            <button type="button" class="btn btn-sm btn-danger px-2 py-1 rounded-3 btn-reload-single-img">
+                                                                                <i class="fas fa-sync-alt me-1"></i> Muat Ulang Gambar
+                                                                            </button>
+                                                                        </div>
+                                                                        <div class="media-action-bar mt-1" data-media-tools>
+                                                                            <button type="button" class="btn-media-tool btn-open-zoom">
+                                                                                <i class="fas fa-search-plus"></i> Perbesar
+                                                                            </button>
+                                                                            <button type="button" class="btn-media-tool btn-reload-single-img" title="Muat ulang gambar opsi ini">
+                                                                                <i class="fas fa-sync-alt"></i> Muat Ulang
+                                                                            </button>
+                                                                        </div>
                                                                     </div>
                                                                 @endif
                                                             </div>
@@ -712,6 +907,34 @@
         </div>
     </div>
 
+    <!-- MODAL ZOOM GAMBAR LIGHTBOX (IN-DOM OVERLAY) -->
+    <div id="sbaZoomOverlay" class="sba-zoom-overlay" role="dialog" aria-modal="true" aria-label="Perbesar Gambar Soal">
+        <div class="sba-zoom-topbar">
+            <div class="d-flex align-items-center gap-2 text-truncate">
+                <i class="fas fa-search-plus text-info"></i>
+                <span id="sbaZoomCaption" class="fw-bold small text-truncate">Pratinjau Gambar</span>
+            </div>
+            <button type="button" id="btnZoomClose" class="btn btn-sm btn-outline-light rounded-3 px-3">
+                <i class="fas fa-times me-1"></i> Tutup
+            </button>
+        </div>
+        <div id="sbaZoomStage" class="sba-zoom-stage">
+            <img id="sbaZoomImage" src="" alt="Perbesar Gambar">
+        </div>
+        <div class="sba-zoom-controls">
+            <button type="button" id="btnZoomOut" class="btn btn-sm btn-light rounded-3 px-3 fw-bold" title="Perkecil">
+                <i class="fas fa-search-minus"></i>
+            </button>
+            <span id="sbaZoomLevelText" class="badge bg-dark border border-secondary px-3 py-2">100%</span>
+            <button type="button" id="btnZoomIn" class="btn btn-sm btn-light rounded-3 px-3 fw-bold" title="Perbesar">
+                <i class="fas fa-search-plus"></i>
+            </button>
+            <button type="button" id="btnZoomReset" class="btn btn-sm btn-outline-light rounded-3 px-3" title="Ukuran Awal">
+                Reset
+            </button>
+        </div>
+    </div>
+
     <!-- MODAL FINALISASI -->
     <div class="modal fade" id="modalFinalisasi" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
@@ -807,6 +1030,7 @@
             const secUjian = document.getElementById('section-ujian');
             const btnFullscreen = document.getElementById('btnFullscreen');
             const btnKembaliUjian = document.getElementById('btnKembaliUjian');
+            const btnReloadHalaman = document.getElementById('btnReloadHalaman');
             const syncStatusBadge = document.getElementById('sync-status-badge');
 
             const simpanEndpointUrl = "{{ route('sba.uji.simpan', $uji->id) }}";
@@ -866,6 +1090,7 @@
             let isUjianDimulai = false;
             let isLockedGagal = false;
             let isSubmittingFinal = false;
+            let isIntentionalReload = false;
 
             const initialRemainingSeconds = {{ $sisaDetikAwal !== null ? (int) $sisaDetikAwal : 'null' }};
             const clientPageLoadTimestamp = Date.now();
@@ -886,6 +1111,213 @@
                     btnKembaliUjian.innerHTML = '<i class="fas fa-play me-2"></i> Lanjutkan Ujian';
                 }
             }
+
+            // --- MODAL ZOOM GAMBAR LIGHTBOX & RELOAD PER GAMBAR ---
+            const zoomOverlay = document.getElementById('sbaZoomOverlay');
+            const zoomStage = document.getElementById('sbaZoomStage');
+            const zoomImage = document.getElementById('sbaZoomImage');
+            const zoomCaption = document.getElementById('sbaZoomCaption');
+            const zoomLevelText = document.getElementById('sbaZoomLevelText');
+            const btnZoomIn = document.getElementById('btnZoomIn');
+            const btnZoomOut = document.getElementById('btnZoomOut');
+            const btnZoomReset = document.getElementById('btnZoomReset');
+            const btnZoomClose = document.getElementById('btnZoomClose');
+
+            let currentZoomScale = 1;
+            let panOffsetX = 0;
+            let panOffsetY = 0;
+            let isPanning = false;
+            let panStartX = 0;
+            let panStartY = 0;
+
+            function applyZoomTransform() {
+                if (!zoomImage) return;
+                if (currentZoomScale <= 1) {
+                    panOffsetX = 0;
+                    panOffsetY = 0;
+                }
+                zoomImage.style.transform = `translate(${panOffsetX}px, ${panOffsetY}px) scale(${currentZoomScale})`;
+                if (zoomLevelText) {
+                    zoomLevelText.textContent = `${Math.round(currentZoomScale * 100)}%`;
+                }
+            }
+
+            function openImageZoomModal(imgEl) {
+                if (!zoomOverlay || !zoomImage || !imgEl || imgEl.classList.contains('d-none')) return;
+                currentZoomScale = 1;
+                panOffsetX = 0;
+                panOffsetY = 0;
+                zoomImage.src = imgEl.currentSrc || imgEl.src;
+                if (zoomCaption) {
+                    zoomCaption.textContent = imgEl.dataset.caption || imgEl.alt || 'Pratinjau Gambar';
+                }
+                applyZoomTransform();
+                zoomOverlay.classList.add('active');
+            }
+
+            function closeImageZoomModal() {
+                if (!zoomOverlay) return;
+                zoomOverlay.classList.remove('active');
+                currentZoomScale = 1;
+                panOffsetX = 0;
+                panOffsetY = 0;
+            }
+
+            function adjustZoom(delta) {
+                currentZoomScale = Math.min(4, Math.max(0.5, +(currentZoomScale + delta).toFixed(2)));
+                applyZoomTransform();
+            }
+
+            btnZoomIn?.addEventListener('click', () => adjustZoom(0.25));
+            btnZoomOut?.addEventListener('click', () => adjustZoom(-0.25));
+            btnZoomReset?.addEventListener('click', () => {
+                currentZoomScale = 1;
+                panOffsetX = 0;
+                panOffsetY = 0;
+                applyZoomTransform();
+            });
+            btnZoomClose?.addEventListener('click', closeImageZoomModal);
+
+            zoomStage?.addEventListener('click', function(e) {
+                if (e.target === zoomStage) {
+                    closeImageZoomModal();
+                }
+            });
+
+            zoomStage?.addEventListener('wheel', function(e) {
+                e.preventDefault();
+                adjustZoom(e.deltaY < 0 ? 0.2 : -0.2);
+            }, { passive: false });
+
+            zoomStage?.addEventListener('pointerdown', function(e) {
+                if (e.target !== zoomImage || currentZoomScale <= 1) return;
+                isPanning = true;
+                panStartX = e.clientX - panOffsetX;
+                panStartY = e.clientY - panOffsetY;
+                zoomStage.classList.add('is-dragging');
+                zoomStage.setPointerCapture(e.pointerId);
+            });
+
+            zoomStage?.addEventListener('pointermove', function(e) {
+                if (!isPanning) return;
+                panOffsetX = e.clientX - panStartX;
+                panOffsetY = e.clientY - panStartY;
+                applyZoomTransform();
+            });
+
+            function stopPanning(e) {
+                if (!isPanning) return;
+                isPanning = false;
+                zoomStage?.classList.remove('is-dragging');
+                if (e && e.pointerId !== undefined) {
+                    try { zoomStage?.releasePointerCapture(e.pointerId); } catch (err) {}
+                }
+            }
+
+            zoomStage?.addEventListener('pointerup', stopPanning);
+            zoomStage?.addEventListener('pointercancel', stopPanning);
+
+            document.addEventListener('keydown', function(e) {
+                if (e.key === 'Escape' && zoomOverlay?.classList.contains('active')) {
+                    closeImageZoomModal();
+                }
+            });
+
+            // Penanganan Error Gambar (Tanpa Auto-Retry) & Reload Manual Per Gambar
+            function markImageAsFailed(imgEl) {
+                const container = imgEl.closest('[data-media-container]');
+                if (!container) return;
+                const errorBox = container.querySelector('[data-error-box]');
+                const mediaTools = container.querySelector('[data-media-tools]');
+                imgEl.classList.add('d-none');
+                if (errorBox) errorBox.classList.remove('d-none');
+                if (mediaTools) mediaTools.classList.add('d-none');
+            }
+
+            function markImageAsLoaded(imgEl) {
+                const container = imgEl.closest('[data-media-container]');
+                if (!container) return;
+                const errorBox = container.querySelector('[data-error-box]');
+                const mediaTools = container.querySelector('[data-media-tools]');
+                imgEl.classList.remove('d-none');
+                if (errorBox) errorBox.classList.add('d-none');
+                if (mediaTools) mediaTools.classList.remove('d-none');
+            }
+
+            function reloadSingleImage(container) {
+                if (!container) return;
+                const imgEl = container.querySelector('img.sba-zoomable-img');
+                if (!imgEl) return;
+
+                const baseSrc = imgEl.dataset.originalSrc || imgEl.getAttribute('src');
+                if (!baseSrc) return;
+
+                const separator = baseSrc.includes('?') ? '&' : '?';
+                const reloadBtns = container.querySelectorAll('.btn-reload-single-img');
+                reloadBtns.forEach(btn => {
+                    btn.disabled = true;
+                    btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Memuat...';
+                });
+
+                imgEl.onload = function() {
+                    markImageAsLoaded(imgEl);
+                    reloadBtns.forEach(btn => {
+                        btn.disabled = false;
+                        btn.innerHTML = '<i class="fas fa-sync-alt me-1"></i> Muat Ulang Gambar';
+                    });
+                };
+
+                imgEl.onerror = function() {
+                    markImageAsFailed(imgEl);
+                    reloadBtns.forEach(btn => {
+                        btn.disabled = false;
+                        btn.innerHTML = '<i class="fas fa-sync-alt me-1"></i> Muat Ulang Gambar';
+                    });
+                };
+
+                imgEl.src = `${baseSrc}${separator}reload=${Date.now()}`;
+            }
+
+            document.querySelectorAll('img.sba-zoomable-img').forEach(imgEl => {
+                if (imgEl.complete && imgEl.naturalWidth === 0) {
+                    markImageAsFailed(imgEl);
+                }
+                imgEl.addEventListener('error', function() {
+                    markImageAsFailed(this);
+                });
+                imgEl.addEventListener('load', function() {
+                    markImageAsLoaded(this);
+                });
+            });
+
+            // Delegasi Klik Gambar & Tombol Media (Mencegah Toggle Radio/Checkbox Saat Klik Gambar Opsi)
+            document.addEventListener('click', function(e) {
+                const zoomImg = e.target.closest('img.sba-zoomable-img');
+                if (zoomImg) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openImageZoomModal(zoomImg);
+                    return;
+                }
+
+                const btnZoom = e.target.closest('.btn-open-zoom');
+                if (btnZoom) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const container = btnZoom.closest('[data-media-container]');
+                    const imgEl = container?.querySelector('img.sba-zoomable-img');
+                    if (imgEl) openImageZoomModal(imgEl);
+                    return;
+                }
+
+                const btnReloadImg = e.target.closest('.btn-reload-single-img');
+                if (btnReloadImg) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const container = btnReloadImg.closest('[data-media-container]');
+                    reloadSingleImage(container);
+                }
+            });
 
             // --- SCREEN WAKE LOCK (MENCEGAH LAYAR ANDROID SLEEP SAAT UJIAN) ---
             let wakeLockSentinel = null;
@@ -978,13 +1410,13 @@
             function setSyncStatus(state) {
                 if (!syncStatusBadge) return;
                 if (state === 'saving') {
-                    syncStatusBadge.className = 'badge bg-white text-warning px-2 py-2 rounded-3 shadow-sm d-none d-sm-inline-flex align-items-center gap-1';
+                    syncStatusBadge.className = 'badge bg-white text-warning px-2 py-2 rounded-3 shadow-sm d-none d-md-inline-flex align-items-center gap-1';
                     syncStatusBadge.innerHTML = '<i class="fas fa-spinner fa-spin"></i> <span>Menyimpan...</span>';
                 } else if (state === 'offline') {
-                    syncStatusBadge.className = 'badge bg-white text-danger px-2 py-2 rounded-3 shadow-sm d-none d-sm-inline-flex align-items-center gap-1';
+                    syncStatusBadge.className = 'badge bg-white text-danger px-2 py-2 rounded-3 shadow-sm d-none d-md-inline-flex align-items-center gap-1';
                     syncStatusBadge.innerHTML = '<i class="fas fa-hdd"></i> <span>Tersimpan Lokal</span>';
                 } else {
-                    syncStatusBadge.className = 'badge bg-white text-success px-2 py-2 rounded-3 shadow-sm d-none d-sm-inline-flex align-items-center gap-1';
+                    syncStatusBadge.className = 'badge bg-white text-success px-2 py-2 rounded-3 shadow-sm d-none d-md-inline-flex align-items-center gap-1';
                     syncStatusBadge.innerHTML = '<i class="fas fa-check-circle"></i> <span>Tersimpan</span>';
                 }
             }
@@ -1193,7 +1625,6 @@
                 })
                 .catch(() => {
                     isFlushingSave = false;
-                    // Kembalikan item yang gagal terkirim ke antrean jika belum ditimpa perubahan baru
                     batchPayload.forEach((item, idx) => {
                         const key = sentKeys[idx];
                         if (!pendingChangesMap.has(key)) {
@@ -1237,7 +1668,6 @@
 
                 formFinal.querySelectorAll('.hidden-snapshot-final, .hidden-esai-final').forEach(el => el.remove());
 
-                // Lampirkan seluruh jawaban aktif dari DOM agar 100% sinkron meski debounce belum terkirim
                 const snapshotInput = document.createElement('input');
                 snapshotInput.type = 'hidden';
                 snapshotInput.name = 'jawaban_snapshot';
@@ -1255,6 +1685,21 @@
                 clearLocalStorageDraft();
                 document.getElementById('form-finalisasi').submit();
             }
+
+            // --- TOMBOL MUAT ULANG HALAMAN (AMAN DARI KEHILANGAN JAWABAN & ANTI-CHEAT) ---
+            btnReloadHalaman?.addEventListener('click', function() {
+                if (isLockedGagal || isSubmittingFinal) return;
+                isIntentionalReload = true;
+                btnReloadHalaman.disabled = true;
+                btnReloadHalaman.innerHTML = '<i class="fas fa-spinner fa-spin"></i> <span class="d-none d-sm-inline">Memuat...</span>';
+
+                saveDraftToLocalStorage();
+                flushPendingChangesToServer(true);
+
+                setTimeout(function() {
+                    window.location.reload();
+                }, 250);
+            });
 
             // --- 1. TOGGLE TOMBOL MULAI PERSIAPAN ---
             checkSetuju.addEventListener('change', function() {
@@ -1331,7 +1776,7 @@
             }
 
             function laporkanPelanggaran(tipeSpesifik = '') {
-                if (isOpenBook) return;
+                if (isOpenBook || isIntentionalReload) return;
 
                 const sekarang = new Date().getTime();
 
@@ -1387,9 +1832,8 @@
 
             document.addEventListener("visibilitychange", function() {
                 if (document.hidden) {
-                    // Kirim sisa antrean jawaban dengan keepalive saat tab disembunyikan/ditutup
                     flushPendingChangesToServer(true);
-                    if (!isOpenBook) {
+                    if (!isOpenBook && !isIntentionalReload) {
                         laporkanPelanggaran('pindah_tab');
                     }
                 } else {
@@ -1410,13 +1854,13 @@
             if (!isOpenBook) {
                 if (supportsFullscreen) {
                     window.addEventListener('blur', function() {
-                        if (!document.hidden) {
+                        if (!document.hidden && !isIntentionalReload) {
                             laporkanPelanggaran('loss_focus');
                         }
                     });
 
                     document.addEventListener("fullscreenchange", function() {
-                        if (!isSedangFullscreen() && isUjianDimulai && !document.hidden) {
+                        if (!isSedangFullscreen() && isUjianDimulai && !document.hidden && !isIntentionalReload) {
                             laporkanPelanggaran('keluar_fullscreen');
                         } else if (isSedangFullscreen()) {
                             requestScreenWakeLock();
@@ -1424,7 +1868,7 @@
                     });
 
                     document.addEventListener("webkitfullscreenchange", function() {
-                        if (!isSedangFullscreen() && isUjianDimulai && !document.hidden) {
+                        if (!isSedangFullscreen() && isUjianDimulai && !document.hidden && !isIntentionalReload) {
                             laporkanPelanggaran('keluar_fullscreen');
                         } else if (isSedangFullscreen()) {
                             requestScreenWakeLock();
@@ -1455,12 +1899,11 @@
             function switchSoal(targetIndex) {
                 if (isLockedGagal) return;
 
-                // Segera kirim antrean jawaban soal sebelumnya saat berpindah nomor soal
                 if (pendingChangesMap.size > 0) {
                     flushPendingChangesToServer(false);
                 }
 
-                if (!isOpenBook && supportsFullscreen && isUjianDimulai && !isSedangFullscreen()) {
+                if (!isOpenBook && supportsFullscreen && isUjianDimulai && !isSedangFullscreen() && !isIntentionalReload) {
                     laporkanPelanggaran('ganti_soal_non_fullscreen');
                 }
 

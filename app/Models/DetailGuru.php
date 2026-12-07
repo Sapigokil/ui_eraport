@@ -7,6 +7,8 @@ use Illuminate\Database\Eloquent\Model;
 
 class DetailGuru extends Model
 {
+    use HasFactory;
+
     protected $table = 'detail_guru';
     protected $primaryKey = 'id_detail';
     public $timestamps = false;
@@ -60,9 +62,9 @@ class DetailGuru extends Model
         'bujur',
         'nuks'
     ];
-    public function guru()
-{
-    return $this->belongsTo(Guru::class, 'guru_id', 'id');
-}
-}
 
+    public function guru()
+    {
+        return $this->belongsTo(Guru::class, 'id_guru', 'id_guru');
+    }
+}

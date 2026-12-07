@@ -370,6 +370,8 @@ class SbaController extends Controller
 
     public function index(Request $request)
     {
+        $this->closeExpiredSbaSessions(null, 10);
+        
         $currentUserId = (string) auth()->id();
         [$query, $canViewAll, $selectedAuthorId] = $this->buildFilteredUjiQuery($request);
 

@@ -257,13 +257,24 @@
                                     <i class="{{ $gateIcon }} me-1"></i> {{ $statusMessage }}
                                 </p>
                             </div>
-                            <div>
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <a href="{{ route('nilai.rekap.export_excel', [
+                                        'id_kelas'     => $id_kelas,
+                                        'id_mapel'     => $id_mapel,
+                                        'semester'     => $semesterRaw,
+                                        'tahun_ajaran' => $tahun_ajaran,
+                                        'id_guru'      => $id_guru_filter,
+                                    ]) }}"
+                                   class="btn btn-success bg-gradient-success btn-lg mb-0 shadow-sm text-nowrap">
+                                    <i class="fas fa-file-excel me-2"></i> EXPORT EXCEL
+                                </a>
+
                                 @if($canSave && $seasonOpen)
-                                    <button type="button" onclick="confirmSimpan()" class="btn btn-primary bg-gradient-primary btn-lg mb-0 shadow-sm w-100">
+                                    <button type="button" onclick="confirmSimpan()" class="btn btn-primary bg-gradient-primary btn-lg mb-0 shadow-sm text-nowrap">
                                         <i class="fas fa-save me-2"></i> SIMPAN FINALISASI
                                     </button>
                                 @else
-                                    <button type="button" class="btn btn-secondary btn-lg mb-0 cursor-not-allowed w-100 opacity-6" disabled>
+                                    <button type="button" class="btn btn-secondary btn-lg mb-0 cursor-not-allowed opacity-6 text-nowrap" disabled>
                                         <i class="{{ $gateIcon }} me-2"></i> TERKUNCI
                                     </button>
                                 @endif
@@ -405,12 +416,8 @@
             $('#kelas_filter_guru').val('');
             $('#mapel_filter_guru').val('');
         } else if (source === 'mapel_guru') {
-            // Jika guru ganti mapel (filter utama), kosongkan opsi kelas (filter turunan)
             $('#kelas_filter_guru').val('');
         }
-        
-        // PENTING: Untuk source 'kelas' atau 'mapel_admin', tidak ada pengosongan apa-apa.
-        // Langsung tampilkan loading dan submit form.
 
         $('#loadingOverlay').find('span').text('Memuat filter...');
         $('#loadingOverlay').css('display', 'flex');
@@ -421,11 +428,9 @@
     // FUNGSI MANUAL UNTUK SIMPAN REKAP
     function confirmSimpan() {
         if (confirm('Apakah Anda yakin data nilai sudah benar? Data akan disimpan sebagai nilai akhir rapor.')) {
-            // Tampilkan Overlay
             $('#loadingOverlay').find('span').text('Sedang menyimpan data...');
             $('#loadingOverlay').attr('style', 'display: flex !important; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.7); justify-content: center; align-items: center; color: white; font-size: 1.5rem; z-index: 999999;');
             
-            // Submit Form
             setTimeout(function() {
                 document.getElementById('formSimpanRekap').submit();
             }, 100);
