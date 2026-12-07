@@ -23,6 +23,30 @@ class Guru extends Model
         'status',
     ];
 
+    /**
+     * Model lifecycle events: otomatis sinkronkan nama_guru ke tabel users
+     * setiap kali atribut nama_guru berubah melalui Eloquent.
+     */
+    protected static function booted(): void
+    {
+        static::updated(function (Guru $guru) {
+            if ($guru->wasChanged('nama_guru')) {
+                $namaBaru = trim((string) $guru->nama_guru);
+
+                if ($namaBaru !== '') {
+                    User::where('id_guru', $guru->id_guru)
+                        ->where('name', '!=', $namaBaru)
+                        ->update(['name' => $namaBaru]);
+                }
+            }
+        });
+    }
+
+    public function user()
+    {
+        return $this->hasOne(User::class, 'id_guru', 'id_guru');
+    }
+
     public function detailGuru()
     {
         return $this->hasOne(DetailGuru::class, 'id_guru', 'id_guru');
@@ -32,6 +56,7 @@ class Guru extends Model
     {
         return $this->hasMany(Pembelajaran::class, 'id_guru', 'id_guru');
     }
+
     /**
      * Relasi ke tabel ekskul (One to Many)
      */

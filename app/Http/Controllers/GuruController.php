@@ -8,6 +8,7 @@ use App\Models\DetailGuru;
 use App\Models\Pembelajaran;
 use App\Models\Kelas;
 use App\Models\MataPelajaran;
+use App\Models\User;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\DB;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -144,7 +145,7 @@ class GuruController extends Controller
     }
 
     /**
-     * Perbarui data guru tertentu di database.
+     * Perbarui data guru tertentu di database dan sinkronkan ke tabel users.
      */
     public function update(Request $request, $id)
     {
@@ -163,27 +164,51 @@ class GuruController extends Controller
 
         DB::beginTransaction();
 
-            try {
-                // A. Update Model Guru - Ganti getFillable() dengan array field
-            $guru->update($request->only([
+        try {
+            // A. Update Model Guru
+            $guruData = $request->only([
                 'nama_guru', 'nip', 'nuptk', 'jenis_kelamin', 'jenis_ptk', 'role', 'status'
-            ]));
+            ]);
+            if (isset($guruData['nama_guru'])) {
+                $guruData['nama_guru'] = trim($guruData['nama_guru']);
+            }
+            $guru->update($guruData);
 
-            // B. Update Model DetailGuru - Ganti getFillable() dengan array field
+            // B. Update Model DetailGuru
             $detailData = $request->only([
                 'tempat_lahir', 'tanggal_lahir', 'status_kepegawaian', 'agama', 'alamat', 'rt', 'rw', 'dusun', 'kelurahan', 'kecamatan', 'kode_pos', 'no_telp', 'no_hp', 'email', 'tugas_tambahan', 'sk_cpns', 'tgl_cpns', 'sk_pengangkatan', 'tmt_pengangkatan', 'lembaga_pengangkatan', 'pangkat_gol', 'sumber_gaji', 'nama_ibu_kandung', 'status_perkawinan', 'nama_suami_istri', 'nip_suami_istri', 'pekerjaan_suami_istri', 'tmt_pns', 'lisensi_kepsek', 'diklat_kepengawasan', 'keahlian_braille', 'keahlian_isyarat', 'npwp', 'nama_wajib_pajak', 'kewarganegaraan', 'bank', 'norek_bank', 'nama_rek', 'nik', 'no_kk', 'karpeg', 'karis_karsu', 'lintang', 'bujur', 'nuks'
             ]);
             
-            // ... (Logika update DetailGuru dan Pembelajaran)
             $guru->detailGuru()->updateOrCreate(
                 ['id_guru' => $guru->id_guru],
                 $detailData
             );
-            
-            // ... (Logika Pembelajaran)
+
+            // C. Sinkronisasi Nama (dan Email/No HP jika valid) ke Tabel Users
+            $userAkun = User::where('id_guru', $guru->id_guru)->first();
+            if ($userAkun) {
+                $userUpdateData = [
+                    'name' => trim($guru->nama_guru),
+                ];
+
+                if (!empty($detailData['email'])) {
+                    $emailDipakaiUserLain = User::where('email', trim($detailData['email']))
+                        ->where('id', '!=', $userAkun->id)
+                        ->exists();
+                    if (!$emailDipakaiUserLain) {
+                        $userUpdateData['email'] = trim($detailData['email']);
+                    }
+                }
+
+                if (!empty($detailData['no_hp'])) {
+                    $userUpdateData['phone'] = trim($detailData['no_hp']);
+                }
+
+                $userAkun->update($userUpdateData);
+            }
 
             DB::commit();
-            return redirect()->route('master.guru.index')->with('success', 'Data Guru dan detailnya berhasil diperbarui!');
+            return redirect()->route('master.guru.index')->with('success', 'Data Guru, detailnya, dan akun pengguna berhasil diperbarui!');
         
         } catch (\Exception $e) {
             DB::rollBack();
@@ -419,7 +444,7 @@ class GuruController extends Controller
         foreach ($rawHeader as $h) {
             $h = strtolower(trim((string)$h)); 
             $h = str_replace(["\r", "\n"], '_', $h);
-            $cleanH = str_replace([' ', '.', '-', '/', '\\', '(', ')', ' '], '_', $h); 
+            $cleanH = str_replace([' ', '.', '-', '/', '\\', '(', ')', ' '], '_', $h); 
             
             if (empty($cleanH)) {
                  $cleanH = 'kolom_kosong_' . (count($header) + 1);
@@ -611,9 +636,11 @@ class GuruController extends Controller
                 );
                 
                 if ($action === 'UPDATE') {
+                    // Sinkronkan juga nama akun user jika sudah terhubung
+                    User::where('id_guru', $guru->id_guru)->update([
+                        'name' => $namaGuru,
+                    ]);
                     $countUpdate++;
-                } else {
-                    // $countInsert sudah dihitung di atas
                 }
             }
 
