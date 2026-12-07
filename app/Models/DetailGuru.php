@@ -63,6 +63,54 @@ class DetailGuru extends Model
         'nuks'
     ];
 
+    /**
+     * Model lifecycle events: otomatis sinkronkan email & no_hp dari detail_guru
+     * ke tabel users setiap kali data disimpan (created/updated).
+     */
+    protected static function booted(): void
+    {
+        static::saved(function (DetailGuru $detail) {
+            if (empty($detail->id_guru)) {
+                return;
+            }
+
+            if (!$detail->wasRecentlyCreated && !$detail->wasChanged(['email', 'no_hp'])) {
+                return;
+            }
+
+            $user = User::where('id_guru', $detail->id_guru)->first();
+            if (!$user) {
+                return;
+            }
+
+            $userUpdates = [];
+
+            if ($detail->wasRecentlyCreated || $detail->wasChanged('email')) {
+                $emailBaru = trim((string) $detail->email);
+                if ($emailBaru !== '' && $emailBaru !== $user->email) {
+                    $emailDipakaiUserLain = User::where('email', $emailBaru)
+                        ->where('id', '!=', $user->id)
+                        ->exists();
+
+                    if (!$emailDipakaiUserLain) {
+                        $userUpdates['email'] = $emailBaru;
+                    }
+                }
+            }
+
+            if ($detail->wasRecentlyCreated || $detail->wasChanged('no_hp')) {
+                $hpBaru = trim((string) $detail->no_hp);
+                if ($hpBaru !== '' && $hpBaru !== ($user->phone ?? '')) {
+                    $userUpdates['phone'] = $hpBaru;
+                }
+            }
+
+            if (!empty($userUpdates)) {
+                $user->update($userUpdates);
+            }
+        });
+    }
+
     public function guru()
     {
         return $this->belongsTo(Guru::class, 'id_guru', 'id_guru');

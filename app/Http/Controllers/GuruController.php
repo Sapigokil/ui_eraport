@@ -100,21 +100,18 @@ class GuruController extends Controller
         // 2. Database Transaction
         DB::beginTransaction();
 
-            try {
-                // A. Create Model Guru - Ganti getFillable() dengan array field
+        try {
+            // A. Create Model Guru
             $guru = Guru::create($request->only([
                 'nama_guru', 'nip', 'nuptk', 'jenis_kelamin', 'jenis_ptk', 'role', 'status'
             ]));
 
-            // B. Create Model DetailGuru - Ganti getFillable() dengan array field
+            // B. Create Model DetailGuru
             $detailData = $request->only([
                 'tempat_lahir', 'tanggal_lahir', 'status_kepegawaian', 'agama', 'alamat', 'rt', 'rw', 'dusun', 'kelurahan', 'kecamatan', 'kode_pos', 'no_telp', 'no_hp', 'email', 'tugas_tambahan', 'sk_cpns', 'tgl_cpns', 'sk_pengangkatan', 'tmt_pengangkatan', 'lembaga_pengangkatan', 'pangkat_gol', 'sumber_gaji', 'nama_ibu_kandung', 'status_perkawinan', 'nama_suami_istri', 'nip_suami_istri', 'pekerjaan_suami_istri', 'tmt_pns', 'lisensi_kepsek', 'diklat_kepengawasan', 'keahlian_braille', 'keahlian_isyarat', 'npwp', 'nama_wajib_pajak', 'kewarganegaraan', 'bank', 'norek_bank', 'nama_rek', 'nik', 'no_kk', 'karpeg', 'karis_karsu', 'lintang', 'bujur', 'nuks'
             ]);
             
-            // ... (Logika create DetailGuru dan Pembelajaran)
             $guru->detailGuru()->create($detailData);
-
-            // ... (Logika Pembelajaran)
             
             DB::commit();
             return redirect()->route('master.guru.index')->with('success', 'Data Guru berhasil ditambahkan!');
@@ -137,9 +134,8 @@ class GuruController extends Controller
         $guru = Guru::with('detailGuru', 'pembelajaran')
                     ->findOrFail($id);
         
-        // Asumsi: Anda juga butuh daftar Kelas dan Mata Pelajaran untuk form Pembelajaran
-        $kelasList = Kelas::all(); // Ganti Kelas dengan nama model Anda
-        $mapelList = MataPelajaran::all(); // Ganti MataPelajaran dengan nama model Anda
+        $kelasList = Kelas::all();
+        $mapelList = MataPelajaran::all();
 
         return view('guru.edit', compact('guru', 'kelasList', 'mapelList'));
     }
@@ -149,23 +145,35 @@ class GuruController extends Controller
      */
     public function update(Request $request, $id)
     {
-        $guru = Guru::findOrFail($id);
+        $guru = Guru::with('detailGuru')->findOrFail($id);
+        $detailId = $guru->detailGuru->id_detail ?? null;
+        $userAkun = User::where('id_guru', $guru->id_guru)->first();
 
         // 1. Validasi Data Gabungan
         $request->validate([
-            // ... (Validasi Guru dan DetailGuru yang sama)
+            'nama_guru' => 'required|string|max:255',
             'nip' => ['nullable', 'string', 'max:18', Rule::unique('guru', 'nip')->ignore($guru->id_guru, 'id_guru')],
-            // ...
+            'nuptk' => ['nullable', 'string', 'max:16', Rule::unique('guru', 'nuptk')->ignore($guru->id_guru, 'id_guru')],
+            'email' => [
+                'nullable',
+                'email',
+                'max:255',
+                Rule::unique('detail_guru', 'email')->ignore($detailId, 'id_detail'),
+                Rule::unique('users', 'email')->ignore($userAkun?->id),
+            ],
+            'nik' => ['nullable', 'string', 'max:20', Rule::unique('detail_guru', 'nik')->ignore($detailId, 'id_detail')],
             
             // Field Model Pembelajaran (Dibuat OPSI)
             'pembelajaran.*.id_kelas' => 'nullable|integer|exists:kelas,id_kelas',
             'pembelajaran.*.id_mapel' => 'nullable|integer|exists:mata_pelajaran,id_mapel',
+        ], [
+            'email.unique' => 'Alamat email sudah digunakan oleh guru atau akun pengguna lain.',
         ]);
 
         DB::beginTransaction();
 
         try {
-            // A. Update Model Guru
+            // A. Update Model Guru (event updated di Guru.php ikut menyinkronkan users.name)
             $guruData = $request->only([
                 'nama_guru', 'nip', 'nuptk', 'jenis_kelamin', 'jenis_ptk', 'role', 'status'
             ]);
@@ -174,29 +182,31 @@ class GuruController extends Controller
             }
             $guru->update($guruData);
 
-            // B. Update Model DetailGuru
+            // B. Update Model DetailGuru (event saved di DetailGuru.php ikut menyinkronkan users.email & phone)
             $detailData = $request->only([
                 'tempat_lahir', 'tanggal_lahir', 'status_kepegawaian', 'agama', 'alamat', 'rt', 'rw', 'dusun', 'kelurahan', 'kecamatan', 'kode_pos', 'no_telp', 'no_hp', 'email', 'tugas_tambahan', 'sk_cpns', 'tgl_cpns', 'sk_pengangkatan', 'tmt_pengangkatan', 'lembaga_pengangkatan', 'pangkat_gol', 'sumber_gaji', 'nama_ibu_kandung', 'status_perkawinan', 'nama_suami_istri', 'nip_suami_istri', 'pekerjaan_suami_istri', 'tmt_pns', 'lisensi_kepsek', 'diklat_kepengawasan', 'keahlian_braille', 'keahlian_isyarat', 'npwp', 'nama_wajib_pajak', 'kewarganegaraan', 'bank', 'norek_bank', 'nama_rek', 'nik', 'no_kk', 'karpeg', 'karis_karsu', 'lintang', 'bujur', 'nuks'
             ]);
+            if (isset($detailData['email']) && $detailData['email'] !== null) {
+                $detailData['email'] = trim($detailData['email']);
+            }
             
             $guru->detailGuru()->updateOrCreate(
                 ['id_guru' => $guru->id_guru],
                 $detailData
             );
 
-            // C. Sinkronisasi Nama (dan Email/No HP jika valid) ke Tabel Users
-            $userAkun = User::where('id_guru', $guru->id_guru)->first();
+            // C. Fallback sinkronisasi langsung ke Tabel Users
             if ($userAkun) {
                 $userUpdateData = [
                     'name' => trim($guru->nama_guru),
                 ];
 
                 if (!empty($detailData['email'])) {
-                    $emailDipakaiUserLain = User::where('email', trim($detailData['email']))
+                    $emailDipakaiUserLain = User::where('email', $detailData['email'])
                         ->where('id', '!=', $userAkun->id)
                         ->exists();
                     if (!$emailDipakaiUserLain) {
-                        $userUpdateData['email'] = trim($detailData['email']);
+                        $userUpdateData['email'] = $detailData['email'];
                     }
                 }
 
@@ -250,7 +260,7 @@ class GuruController extends Controller
     }
     
     
-        // PDF CSV
+    // PDF CSV
     public function exportPdf()
     {
         $guru = Guru::all();
@@ -338,7 +348,7 @@ class GuruController extends Controller
             // Insert ke tabel guru
             // =====================
             $guru = Guru::create([
-                'id_pembelajaran' => null, // sesuaikan kolom CSV
+                'id_pembelajaran' => null,
                 'nama_guru'       => $row[1] ?? null,
                 'nip'             => $row[6] ?? null,
                 'nuptk'           => $row[2] ?? null,
@@ -432,7 +442,6 @@ class GuruController extends Controller
         // =================================================================
         // LOGIKA HEADER (Baris 5 dan 6)
         // =================================================================
-        // Logika pembuatan header tetap sama dan sudah teruji
         $headerRow1 = $rows[4] ?? []; 
         $headerRow2 = $rows[5] ?? []; 
         $maxColumns = max(count($rows[4]), count($rows[5]), count($rows[7] ?? [])); 
@@ -629,14 +638,13 @@ class GuruController extends Controller
                     continue;
                 }
                 
-                // 4. UPSERT DETAIL GURU (Selalu update detail yang terhubung dengan Guru ini)
+                // 4. UPSERT DETAIL GURU (event saved di DetailGuru.php ikut menyinkronkan users.email & phone)
                 $guru->detailGuru()->updateOrCreate(
                     ['id_guru' => $guru->id_guru],
                     $detailData
                 );
                 
                 if ($action === 'UPDATE') {
-                    // Sinkronkan juga nama akun user jika sudah terhubung
                     User::where('id_guru', $guru->id_guru)->update([
                         'name' => $namaGuru,
                     ]);
