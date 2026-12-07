@@ -153,9 +153,18 @@ class DashboardController extends Controller
                 ->where('uji_hasils.status_pengerjaan', 'berlangsung')
                 ->count();
 
-            // 3. Jumlah Hasil Ujian yang Perlu Koreksi Manual (status selesai pada asesmen yang punya soal tanpa kunci otomatis)
+            // 3. Jumlah Hasil Ujian yang Perlu Koreksi Manual (skor masih NULL, bukan 0)
             $sbaStats['perlu_koreksi_manual'] = (clone $baseHasilQuery)
                 ->where('uji_hasils.status_pengerjaan', 'selesai')
+                ->where(function ($q) {
+                    $q->whereNull('uji_hasils.total_skor')
+                      ->orWhereExists(function ($ansSub) {
+                          $ansSub->select(DB::raw(1))
+                              ->from('uji_jawabans')
+                              ->whereColumn('uji_jawabans.uji_hasil_id', 'uji_hasils.id')
+                              ->whereNull('uji_jawabans.skor_didapat');
+                      });
+                })
                 ->whereExists(function ($sub) {
                     $sub->select(DB::raw(1))
                         ->from('uji_soals')

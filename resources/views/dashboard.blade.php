@@ -325,7 +325,13 @@
         {{-- KPI CARDS SMART BASED ASSESSMENT (SBA) - JIKA AKTIF --}}
         @if(!empty($isSbaActive))
             @php
-                $sbaIndexUrl = \Illuminate\Support\Facades\Route::has('sba.index') ? route('sba.index') : '#';
+                $hasSbaRoute   = \Illuminate\Support\Facades\Route::has('sba.index');
+                $sbaScopeQuery = auth()->user()->can('sba.view_all') ? ['user_id' => 'all'] : [];
+
+                $sbaIndexUrl       = $hasSbaRoute ? route('sba.index', $sbaScopeQuery) : '#';
+                $sbaBerlangsungUrl = $hasSbaRoute ? route('sba.index', array_merge($sbaScopeQuery, ['aktivitas' => 'berlangsung'])) : '#';
+                $sbaPerluNilaiUrl  = $hasSbaRoute ? route('sba.index', array_merge($sbaScopeQuery, ['aktivitas' => 'perlu_dinilai'])) : '#';
+                $sbaPelanggaranUrl = $hasSbaRoute ? route('sba.index', array_merge($sbaScopeQuery, ['aktivitas' => 'pelanggaran'])) : '#';
             @endphp
             <div class="dash-panel p-3 mb-4" style="background-color: #f3e8ff; border-color: #c084fc;">
                 <div class="d-flex justify-content-between align-items-center mb-3">
@@ -355,7 +361,7 @@
                     </div>
 
                     <div class="col-sm-6 col-xl-3">
-                        <a href="{{ $sbaIndexUrl }}" class="text-decoration-none d-block h-100">
+                        <a href="{{ $sbaBerlangsungUrl }}" class="text-decoration-none d-block h-100">
                             <div class="dash-panel dash-panel-hover p-3 h-100" style="background-color: #cffafe; border-color: #06b6d4;">
                                 <div class="d-flex justify-content-between align-items-center">
                                     <div>
@@ -371,7 +377,7 @@
                     </div>
 
                     <div class="col-sm-6 col-xl-3">
-                        <a href="{{ $sbaIndexUrl }}" class="text-decoration-none d-block h-100">
+                        <a href="{{ $sbaPerluNilaiUrl }}" class="text-decoration-none d-block h-100">
                             <div class="dash-panel dash-panel-hover p-3 h-100" style="background-color: #fef3c7; border-color: #f59e0b;">
                                 <div class="d-flex justify-content-between align-items-center">
                                     <div>
@@ -387,7 +393,7 @@
                     </div>
 
                     <div class="col-sm-6 col-xl-3">
-                        <a href="{{ $sbaIndexUrl }}" class="text-decoration-none d-block h-100">
+                        <a href="{{ $sbaPelanggaranUrl }}" class="text-decoration-none d-block h-100">
                             <div class="dash-panel dash-panel-hover p-3 h-100" style="background-color: #fee2e2; border-color: #ef4444;">
                                 <div class="d-flex justify-content-between align-items-center">
                                     <div>
