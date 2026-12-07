@@ -33,9 +33,52 @@ class RekapNilaiController extends Controller
             'katolik'  => ['katholik', 'katolik'],
             'kristen'  => ['kristen', 'protestan', 'kristen protestan'],
             'konghucu' => ['konghucu', 'kong hucu', 'khonghucu'],
+            'buddha'   => ['buddha', 'budha'],
+            'budha'    => ['buddha', 'budha'],
         ];
 
         return $aliases[$agama] ?? [$agama];
+    }
+
+    /**
+     * Deteksi Tahun Ajaran Aktif berdasarkan database (Season / Eksekusi Kenaikan) dengan fallback kalender
+     */
+    private function resolveTahunAjaranAktif(): string
+    {
+        $activeSeasonTa = Season::where('is_active', 1)
+            ->orderBy('tahun_ajaran', 'desc')
+            ->value('tahun_ajaran');
+
+        if (!empty($activeSeasonTa)) {
+            return trim($activeSeasonTa);
+        }
+
+        $openSeasonTa = Season::where('is_open', 1)
+            ->orderBy('tahun_ajaran', 'desc')
+            ->value('tahun_ajaran');
+
+        if (!empty($openSeasonTa)) {
+            return trim($openSeasonTa);
+        }
+
+        $lastExecutedTa = DB::table('riwayat_kenaikan_kelas')
+            ->where('status_eksekusi', 'final')
+            ->whereNotNull('tahun_ajaran_baru')
+            ->where('tahun_ajaran_baru', '!=', '')
+            ->where('tahun_ajaran_baru', '!=', 'LULUS')
+            ->orderBy('tahun_ajaran_baru', 'desc')
+            ->value('tahun_ajaran_baru');
+
+        if (!empty($lastExecutedTa)) {
+            return trim($lastExecutedTa);
+        }
+
+        $tahunSekarang = date('Y');
+        $bulanSekarang = date('n');
+
+        return ($bulanSekarang < 7)
+            ? ($tahunSekarang - 1) . '/' . $tahunSekarang
+            : $tahunSekarang . '/' . ($tahunSekarang + 1);
     }
 
     /**
@@ -47,14 +90,14 @@ class RekapNilaiController extends Controller
         $bulanSekarang = date('n');
         $tahunSekarang = date('Y');
 
-        if ($bulanSekarang >= 7) {
-            $semDefault = 'Ganjil';
-            $taAktif    = $tahunSekarang . '/' . ($tahunSekarang + 1);
+        $activeSeason = Season::where('is_active', 1)->first();
+        if ($activeSeason) {
+            $semDefault = ((int) $activeSeason->semester === 2) ? 'Genap' : 'Ganjil';
         } else {
-            $semDefault = 'Genap';
-            $taAktif    = ($tahunSekarang - 1) . '/' . $tahunSekarang;
+            $semDefault = ($bulanSekarang >= 7) ? 'Ganjil' : 'Genap';
         }
 
+        $taAktif      = $this->resolveTahunAjaranAktif();
         $id_kelas     = $request->id_kelas;
         $id_mapel     = $request->id_mapel;
         $semesterRaw  = $request->semester ?? $semDefault;
@@ -121,11 +164,35 @@ class RekapNilaiController extends Controller
                     $queryMapel->where('id_guru', $id_guru_filter);
                 }
 
-                $mapelList = $queryMapel->whereHas('mapel', function ($q) { $q->where('is_active', 1); })
+                $mapelCollection = $queryMapel->whereHas('mapel', function ($q) { $q->where('is_active', 1); })
                     ->with(['mapel' => function ($q) { $q->where('is_active', 1); }])
                     ->get()
                     ->map(fn($p) => $p->mapel)
-                    ->filter()
+                    ->filter();
+
+                // Sertakan juga mapel historis jika membuka tahun ajaran lampau
+                if (!$isTahunAktif) {
+                    $histMapelIds = DB::table('nilai_akhir')
+                        ->where('id_kelas', $id_kelas)
+                        ->where('tahun_ajaran', $tahun_ajaran)
+                        ->pluck('id_mapel')
+                        ->merge(
+                            DB::table('sumatif')
+                                ->where('id_kelas', $id_kelas)
+                                ->where('tahun_ajaran', $tahun_ajaran)
+                                ->pluck('id_mapel')
+                        )
+                        ->unique()
+                        ->values();
+
+                    $missingIds = $histMapelIds->diff($mapelCollection->pluck('id_mapel'));
+                    if ($missingIds->isNotEmpty()) {
+                        $extraMapels = MataPelajaran::whereIn('id_mapel', $missingIds)->get();
+                        $mapelCollection = $mapelCollection->merge($extraMapels);
+                    }
+                }
+
+                $mapelList = $mapelCollection
                     ->unique('id_mapel')
                     ->sortBy([['kategori', 'asc'], ['urutan', 'asc']])
                     ->values();
@@ -162,96 +229,113 @@ class RekapNilaiController extends Controller
 
             $mapelActive = DB::table('mata_pelajaran')->where('id_mapel', $id_mapel)->first();
             $syaratAgama = $mapelActive ? $mapelActive->agama_khusus : null;
+            if (empty($syaratAgama) && $mapelActive) {
+                $agamas = ['Islam', 'Kristen', 'Katholik', 'Katolik', 'Hindu', 'Buddha', 'Budha', 'Khonghucu', 'Konghucu'];
+                foreach ($agamas as $rel) {
+                    if (stripos($mapelActive->nama_mapel, $rel) !== false) {
+                        $syaratAgama = $rel;
+                        break;
+                    }
+                }
+            }
+            $agamaList = !empty($syaratAgama) ? $this->getAgamaAliases($syaratAgama) : [];
 
             // =========================================================================
             // RESOLUSI DAFTAR SISWA BERDASARKAN TAHUN AJARAN (AKTIF VS RIWAYAT LAMPAU)
             // =========================================================================
-            $riwayatIds = DB::table('riwayat_kenaikan_kelas')
-                ->where('id_kelas_lama', $id_kelas)
-                ->where('tahun_ajaran_lama', $tahun_ajaran)
-                ->pluck('id_siswa');
-
-            $snapshotRapor = DB::table('nilai_akhir_rapor')
-                ->where('id_kelas', $id_kelas)
-                ->where('tahun_ajaran', $tahun_ajaran)
-                ->where('semester', $semesterInt)
-                ->select('id_siswa', 'nama_siswa_snapshot', 'nisn_snapshot')
-                ->get()
-                ->keyBy('id_siswa');
-
-            $nilaiAkhirIds = DB::table('nilai_akhir')
-                ->where('id_kelas', $id_kelas)
-                ->where('tahun_ajaran', $tahun_ajaran)
-                ->where('semester', $semesterInt)
-                ->pluck('id_siswa');
-
-            $sumatifIds = DB::table('sumatif')
-                ->where('id_kelas', $id_kelas)
-                ->where('tahun_ajaran', $tahun_ajaran)
-                ->where('semester', $semesterInt)
-                ->pluck('id_siswa');
-
-            $projectIds = DB::table('project')
-                ->where('id_kelas', $id_kelas)
-                ->where('tahun_ajaran', $tahun_ajaran)
-                ->where('semester', $semesterInt)
-                ->pluck('id_siswa');
-
-            $allSiswaIds = collect()
-                ->merge($riwayatIds)
-                ->merge($snapshotRapor->keys())
-                ->merge($nilaiAkhirIds)
-                ->merge($sumatifIds)
-                ->merge($projectIds);
-
-            // Hanya gabungkan penghuni aktif tabel siswa jika sedang melihat Tahun Ajaran berjalan
             if ($isTahunAktif) {
-                $aktifIds = DB::table('siswa')
-                    ->where('id_kelas', $id_kelas)
-                    ->where('status', 'aktif')
+                // Tahun ajaran berjalan: HANYA siswa yang berada di kelas ini dan berstatus 'aktif'
+                // (Siswa yang sudah 'lulus' atau keluar tidak akan tampil)
+                $siswaQuery = DB::table('siswa')
+                    ->leftJoin('detail_siswa', 'siswa.id_siswa', '=', 'detail_siswa.id_siswa')
+                    ->where('siswa.id_kelas', $id_kelas)
+                    ->where('siswa.status', 'aktif')
+                    ->select('siswa.id_siswa', 'siswa.nama_siswa', 'siswa.nisn', 'detail_siswa.agama');
+
+                if (!empty($agamaList)) {
+                    $siswaQuery->whereIn(DB::raw('LOWER(TRIM(detail_siswa.agama))'), $agamaList);
+                }
+
+                $siswa = $siswaQuery
+                    ->orderBy('siswa.nama_siswa', 'asc')
+                    ->get();
+            } else {
+                // Tahun ajaran lampau: tarik dari riwayat kenaikan & snapshot transaksi kelas tersebut
+                $riwayatIds = DB::table('riwayat_kenaikan_kelas')
+                    ->where('id_kelas_lama', $id_kelas)
+                    ->where('tahun_ajaran_lama', $tahun_ajaran)
                     ->pluck('id_siswa');
 
-                $allSiswaIds = $allSiswaIds->merge($aktifIds);
-            }
-
-            $allSiswaIds = $allSiswaIds->unique()->values();
-
-            $masterSiswaMap = collect();
-            if ($allSiswaIds->isNotEmpty()) {
-                $masterSiswaMap = DB::table('siswa')
-                    ->leftJoin('detail_siswa', 'siswa.id_siswa', '=', 'detail_siswa.id_siswa')
-                    ->whereIn('siswa.id_siswa', $allSiswaIds)
-                    ->select('siswa.id_siswa', 'siswa.nama_siswa', 'siswa.nisn', 'detail_siswa.agama')
+                $snapshotRapor = DB::table('nilai_akhir_rapor')
+                    ->where('id_kelas', $id_kelas)
+                    ->where('tahun_ajaran', $tahun_ajaran)
+                    ->where('semester', $semesterInt)
+                    ->select('id_siswa', 'nama_siswa_snapshot', 'nisn_snapshot')
                     ->get()
                     ->keyBy('id_siswa');
+
+                $nilaiAkhirIds = DB::table('nilai_akhir')
+                    ->where('id_kelas', $id_kelas)
+                    ->where('tahun_ajaran', $tahun_ajaran)
+                    ->where('semester', $semesterInt)
+                    ->pluck('id_siswa');
+
+                $sumatifIds = DB::table('sumatif')
+                    ->where('id_kelas', $id_kelas)
+                    ->where('tahun_ajaran', $tahun_ajaran)
+                    ->where('semester', $semesterInt)
+                    ->pluck('id_siswa');
+
+                $projectIds = DB::table('project')
+                    ->where('id_kelas', $id_kelas)
+                    ->where('tahun_ajaran', $tahun_ajaran)
+                    ->where('semester', $semesterInt)
+                    ->pluck('id_siswa');
+
+                $allSiswaIds = collect()
+                    ->merge($riwayatIds)
+                    ->merge($snapshotRapor->keys())
+                    ->merge($nilaiAkhirIds)
+                    ->merge($sumatifIds)
+                    ->merge($projectIds)
+                    ->unique()
+                    ->values();
+
+                $masterSiswaMap = collect();
+                if ($allSiswaIds->isNotEmpty()) {
+                    $masterSiswaMap = DB::table('siswa')
+                        ->leftJoin('detail_siswa', 'siswa.id_siswa', '=', 'detail_siswa.id_siswa')
+                        ->whereIn('siswa.id_siswa', $allSiswaIds)
+                        ->select('siswa.id_siswa', 'siswa.nama_siswa', 'siswa.nisn', 'detail_siswa.agama')
+                        ->get()
+                        ->keyBy('id_siswa');
+                }
+
+                $siswa = $allSiswaIds->map(function ($id_siswa) use ($masterSiswaMap, $snapshotRapor) {
+                    $master = $masterSiswaMap->get($id_siswa);
+                    $snap   = $snapshotRapor->get($id_siswa);
+
+                    if (!$master && !$snap) {
+                        return null;
+                    }
+
+                    return (object) [
+                        'id_siswa'   => $id_siswa,
+                        'nama_siswa' => $snap->nama_siswa_snapshot ?? $master->nama_siswa ?? 'Data Siswa Terhapus',
+                        'nisn'       => $snap->nisn_snapshot ?? $master->nisn ?? '-',
+                        'agama'      => $master->agama ?? null,
+                    ];
+                })
+                ->filter()
+                ->filter(function ($s) use ($agamaList) {
+                    if (empty($agamaList)) {
+                        return true;
+                    }
+                    return in_array(strtolower(trim((string) $s->agama)), $agamaList, true);
+                })
+                ->sortBy('nama_siswa', SORT_NATURAL | SORT_FLAG_CASE)
+                ->values();
             }
-
-            $agamaList = !empty($syaratAgama) ? $this->getAgamaAliases($syaratAgama) : [];
-
-            $siswa = $allSiswaIds->map(function ($id_siswa) use ($masterSiswaMap, $snapshotRapor) {
-                $master = $masterSiswaMap->get($id_siswa);
-                $snap   = $snapshotRapor->get($id_siswa);
-
-                if (!$master && !$snap) {
-                    return null;
-                }
-
-                return (object) [
-                    'id_siswa'   => $id_siswa,
-                    'nama_siswa' => $master->nama_siswa ?? $snap->nama_siswa_snapshot ?? 'Data Siswa Terhapus',
-                    'nisn'       => $master->nisn ?? $snap->nisn_snapshot ?? '-',
-                    'agama'      => $master->agama ?? null,
-                ];
-            })
-            ->filter()
-            ->filter(function ($s) use ($agamaList) {
-                if (empty($agamaList)) {
-                    return true;
-                }
-                return in_array(strtolower(trim((string) $s->agama)), $agamaList, true);
-            })
-            ->sortBy('nama_siswa', SORT_NATURAL | SORT_FLAG_CASE)
-            ->values();
             // =========================================================================
 
             foreach ($siswa as $s) {
@@ -327,6 +411,10 @@ class RekapNilaiController extends Controller
         $tahunAjaranList = [];
         for ($t = $tahunSekarang - 3; $t <= $tahunSekarang + 1; $t++) {
             $tahunAjaranList[] = $t . '/' . ($t + 1);
+        }
+        if (!in_array($taAktif, $tahunAjaranList, true)) {
+            $tahunAjaranList[] = $taAktif;
+            sort($tahunAjaranList);
         }
         $semesterList = ['Ganjil', 'Genap'];
 
@@ -407,7 +495,7 @@ class RekapNilaiController extends Controller
         $id_mapel     = $request->id_mapel;
         $semesterRaw  = $request->semester;
         $semesterInt  = (strtoupper($semesterRaw) == 'GENAP' || $semesterRaw == '2') ? 2 : 1;
-        $tahun_ajaran = $request->tahun_ajaran;
+        $tahun_ajaran = trim($request->tahun_ajaran);
 
         // Gatekeeper Season
         $seasonCheck = $this->checkSeason($tahun_ajaran, $semesterInt);
@@ -455,11 +543,26 @@ class RekapNilaiController extends Controller
 
         if (!$bobot) return back()->with('error', "Gagal: Bobot Nilai belum disetting Admin.");
 
+        // Pastikan hanya memproses siswa aktif di kelas tersebut pada tahun ajaran berjalan
+        $taAktif = $this->resolveTahunAjaranAktif();
+        $validActiveSiswaIds = ($tahun_ajaran === $taAktif)
+            ? DB::table('siswa')
+                ->where('id_kelas', $id_kelas)
+                ->where('status', 'aktif')
+                ->pluck('id_siswa')
+                ->flip()
+                ->all()
+            : null;
+
         DB::beginTransaction();
         try {
             $dataInput = $request->input('data', []);
 
             foreach ($dataInput as $id_siswa => $val) {
+                if ($validActiveSiswaIds !== null && !isset($validActiveSiswaIds[$id_siswa])) {
+                    continue;
+                }
+
                 $sumatifCollection = DB::table('sumatif')->where([
                     'id_siswa' => $id_siswa, 'id_mapel' => $id_mapel,
                     'semester' => $semesterInt, 'tahun_ajaran' => $tahun_ajaran
