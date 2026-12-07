@@ -133,6 +133,29 @@ class SbaController extends Controller
             }
         }
 
+        if ($request->filled('aktivitas')) {
+            $aktivitas = (string) $request->aktivitas;
+            if ($aktivitas === 'berlangsung') {
+                $query->whereHas('hasils', function ($q) {
+                    $q->where('status_pengerjaan', 'berlangsung');
+                });
+            } elseif ($aktivitas === 'perlu_dinilai') {
+                $query->whereHas('soals', function ($sq) {
+                    $sq->whereIn('tipe', ['esai', 'pg', 'pg_kompleks'])
+                       ->where(function ($kq) {
+                           $kq->whereNull('kunci_jawaban')
+                              ->orWhere('kunci_jawaban', '')
+                              ->orWhere('kunci_jawaban', '[]')
+                              ->orWhere('kunci_jawaban', '[""]');
+                       });
+                })->whereHas('hasilsPerluDinilai');
+            } elseif ($aktivitas === 'pelanggaran') {
+                $query->whereHas('hasils', function ($q) {
+                    $q->where('status_pengerjaan', 'gagal_pelanggaran');
+                });
+            }
+        }
+
         if ($request->filled('tanggal_dari')) {
             try {
                 $dari = Carbon::parse($request->tanggal_dari)->startOfDay();
@@ -371,7 +394,7 @@ class SbaController extends Controller
     public function index(Request $request)
     {
         $this->closeExpiredSbaSessions(null, 10);
-        
+
         $currentUserId = (string) auth()->id();
         [$query, $canViewAll, $selectedAuthorId] = $this->buildFilteredUjiQuery($request);
 
@@ -393,6 +416,7 @@ class SbaController extends Controller
             ->withCount([
                 'hasils',
                 'hasilsSelesai',
+                'hasilsPerluDinilai',
                 'hasils as hasils_berlangsung_count' => fn($q) => $q->where('status_pengerjaan', 'berlangsung'),
                 'hasils as hasils_pelanggaran_count' => fn($q) => $q->where('status_pengerjaan', 'gagal_pelanggaran'),
             ]);
@@ -512,6 +536,16 @@ class SbaController extends Controller
                 if ($mapelObj) {
                     $filterParts[] = 'Mapel: ' . $mapelObj->nama_mapel;
                 }
+            }
+        }
+        if ($request->filled('aktivitas')) {
+            $aktivitasMap = [
+                'berlangsung'   => 'Sedang Berlangsung',
+                'perlu_dinilai' => 'Perlu Dinilai',
+                'pelanggaran'   => 'Ada Pelanggaran',
+            ];
+            if (isset($aktivitasMap[$request->aktivitas])) {
+                $filterParts[] = 'Aktivitas: ' . $aktivitasMap[$request->aktivitas];
             }
         }
         if ($request->filled('tanggal_dari') && $request->filled('tanggal_sampai')) {

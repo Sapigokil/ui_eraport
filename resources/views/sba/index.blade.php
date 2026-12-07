@@ -70,6 +70,7 @@
                                     'kategori_uji'   => request('kategori_uji'),
                                     'id_mapel'       => request('id_mapel'),
                                     'user_id'        => request('user_id'),
+                                    'aktivitas'      => request('aktivitas'),
                                     'tanggal_dari'   => request('tanggal_dari'),
                                     'tanggal_sampai' => request('tanggal_sampai'),
                                     'search'         => request('search'),
@@ -176,7 +177,7 @@
                             </div>
 
                             {{-- Filter Mata Pelajaran --}}
-                            <div class="{{ $hasViewAll ? 'col-md-2' : 'col-md-3' }}">
+                            <div class="col-md-2">
                                 <select name="id_mapel" class="form-select form-select-sm border px-2 py-1" onchange="this.form.submit()">
                                     <option value="">-- Semua Mapel --</option>
                                     <option value="none" {{ request('id_mapel') === 'none' ? 'selected' : '' }}>Tanpa Mapel (Umum)</option>
@@ -185,6 +186,16 @@
                                             {{ $mapel->nama_mapel }}
                                         </option>
                                     @endforeach
+                                </select>
+                            </div>
+
+                            {{-- Filter Aktivitas / Sesi Peserta --}}
+                            <div class="col-md-2">
+                                <select name="aktivitas" class="form-select form-select-sm border px-2 py-1" onchange="this.form.submit()">
+                                    <option value="">-- Semua Aktivitas --</option>
+                                    <option value="berlangsung" {{ request('aktivitas') === 'berlangsung' ? 'selected' : '' }}>Sedang Berlangsung</option>
+                                    <option value="perlu_dinilai" {{ request('aktivitas') === 'perlu_dinilai' ? 'selected' : '' }}>Perlu Dinilai</option>
+                                    <option value="pelanggaran" {{ request('aktivitas') === 'pelanggaran' ? 'selected' : '' }}>Ada Pelanggaran</option>
                                 </select>
                             </div>
 
@@ -203,7 +214,7 @@
                             @endif
 
                             {{-- Filter Rentang Tanggal (Default: Semua Tanggal / Kosong) --}}
-                            <div class="{{ $hasViewAll ? 'col-md-3' : 'col-md-3' }}">
+                            <div class="{{ $hasViewAll ? 'col-md-2' : 'col-md-3' }}">
                                 <div class="input-group input-group-sm border rounded">
                                     <span class="input-group-text bg-transparent border-0 pe-1" title="Rentang Tanggal Ujian (Default: Semua Tanggal)">
                                         <i class="far fa-calendar-alt text-secondary text-xs"></i>
@@ -220,9 +231,9 @@
                                 </div>
                             </div>
 
-                            {{-- Filter Keysearch --}}
-                            <div class="{{ $hasViewAll ? 'col-md-2' : 'col-md-2' }}">
-                                <div class="input-group input-group-sm border rounded">
+                            {{-- Filter Keysearch & Tombol Aksi --}}
+                            <div class="{{ $hasViewAll ? 'col-md-2' : 'col-md-3' }} d-flex align-items-center justify-content-end gap-1">
+                                <div class="input-group input-group-sm border rounded flex-grow-1">
                                     <span class="input-group-text bg-transparent border-0 pe-1">
                                         <i class="fas fa-search text-secondary text-xs"></i>
                                     </span>
@@ -230,14 +241,10 @@
                                            placeholder="Cari Kode / Judul..." 
                                            value="{{ request('search') }}">
                                 </div>
-                            </div>
-
-                            {{-- Tombol Submit, Reset & Per Page --}}
-                            <div class="{{ $hasViewAll ? 'col-md-1' : 'col-md-2' }} d-flex align-items-center justify-content-end gap-1">
                                 <button type="submit" class="btn btn-sm btn-primary mb-0 px-2" style="background-color: #6f42c1; border-color: #6f42c1;" title="Cari / Filter">
                                     <i class="fas fa-filter"></i>
                                 </button>
-                                @if(request()->hasAny(['search', 'user_id', 'kategori_uji', 'id_mapel', 'tanggal_dari', 'tanggal_sampai', 'per_page', 'sort_by']))
+                                @if(request()->hasAny(['search', 'user_id', 'kategori_uji', 'id_mapel', 'aktivitas', 'tanggal_dari', 'tanggal_sampai', 'per_page', 'sort_by']))
                                     <a href="{{ route('sba.index') }}" class="btn btn-sm btn-outline-secondary mb-0 px-2" title="Reset Filter">
                                         <i class="fas fa-undo"></i>
                                     </a>
@@ -323,7 +330,7 @@
                                 <tbody>
                                     @forelse($ujis as $index => $uji)
                                     @php
-                                        $jumlahPerluDinilai = $uji->butuhPenilaianManual() ? ($uji->hasils_selesai_count ?? 0) : 0;
+                                        $jumlahPerluDinilai = $uji->butuhPenilaianManual() ? ($uji->hasils_perlu_dinilai_count ?? 0) : 0;
                                         $jumlahBerlangsung = $uji->hasils_berlangsung_count ?? 0;
                                         $jumlahPelanggaran = $uji->hasils_pelanggaran_count ?? 0;
                                         $namaMapel = $uji->mapel ? $uji->mapel->nama_mapel : 'Umum / Tanpa Mapel';

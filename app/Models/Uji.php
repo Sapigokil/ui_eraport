@@ -65,6 +65,19 @@ class Uji extends Model
         return $this->hasMany(UjiHasil::class, 'uji_id')->where('status_pengerjaan', 'selesai');
     }
 
+    // Relasi hasil peserta yang benar-benar perlu dinilai manual (skor masih NULL, bukan 0)
+    public function hasilsPerluDinilai()
+    {
+        return $this->hasMany(UjiHasil::class, 'uji_id')
+            ->where('status_pengerjaan', 'selesai')
+            ->where(function ($q) {
+                $q->whereNull('total_skor')
+                  ->orWhereHas('jawabans', function ($jq) {
+                      $jq->whereNull('skor_didapat');
+                  });
+            });
+    }
+
     // Relasi ke Pembuat Asesmen (Author)
     public function author()
     {
@@ -100,4 +113,6 @@ class Uji extends Model
 
         return false;
     }
+
+    
 }
