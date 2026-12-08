@@ -126,12 +126,13 @@ class RekapNilaiController extends Controller
             ->where('semester', $semesterInt)
             ->first();
 
-        // 4. LOGIKA CASCADING DROPDOWN BERDASARKAN ROLE
-        $kelas = collect();
+        // 4. LOGIKA DROPDOWN BERDASARKAN ROLE
+        // Dropdown Kelas dibuka semua untuk Guru maupun Admin
+        $kelas = Kelas::orderBy('nama_kelas', 'asc')->get();
         $mapelList = collect();
 
         if ($isGuru) {
-            // ---> ALUR GURU: MAPEL DULU BARU KELAS <---
+            // ---> ALUR GURU: MAPEL TERKUNCI SESUAI PEMBELAJARAN GURU, KELAS TERBUKA SEMUA <---
             $mapelList = Pembelajaran::where('id_guru', $id_guru_filter)
                 ->whereHas('mapel', function ($q) { $q->where('is_active', 1); })
                 ->with(['mapel' => function ($q) { $q->where('is_active', 1); }])
@@ -141,22 +142,8 @@ class RekapNilaiController extends Controller
                 ->unique('id_mapel')
                 ->sortBy([['kategori', 'asc'], ['urutan', 'asc']])
                 ->values();
-
-            if ($id_mapel) {
-                $kelas = Pembelajaran::where('id_guru', $id_guru_filter)
-                    ->where('id_mapel', $id_mapel)
-                    ->with('kelas')
-                    ->get()
-                    ->map(fn($p) => $p->kelas)
-                    ->filter()
-                    ->unique('id_kelas')
-                    ->sortBy('nama_kelas')
-                    ->values();
-            }
         } else {
             // ---> ALUR ADMIN: KELAS DULU BARU MAPEL <---
-            $kelas = Kelas::orderBy('nama_kelas', 'asc')->get();
-
             if ($id_kelas) {
                 $queryMapel = Pembelajaran::where('id_kelas', $id_kelas);
 
@@ -204,20 +191,26 @@ class RekapNilaiController extends Controller
         $bobotInfo = null;
         $isLocked = false;
         $canSave  = false;
+        $isAuthorizedFinalize = !$isGuru;
         $totalSiswaMemenuhiTarget = 0;
         $batasMinimalSumatif = 3;
 
         if ($id_kelas && $id_mapel) {
-            // Validasi kepemilikan akses mapel/kelas jika role adalah guru biasa
             if ($isGuru) {
-                $hasAccess = Pembelajaran::where('id_guru', $id_guru_filter)
-                    ->where('id_kelas', $id_kelas)
+                // Validasi View: Guru hanya wajib terdaftar sebagai pengampu mapel tersebut (kelas bebas dilihat)
+                $hasMapelAccess = Pembelajaran::where('id_guru', $id_guru_filter)
                     ->where('id_mapel', $id_mapel)
                     ->exists();
 
-                if (!$hasAccess) {
-                    abort(403, 'Anda tidak memiliki akses ke kelas dan mata pelajaran tersebut.');
+                if (!$hasMapelAccess) {
+                    abort(403, 'Anda tidak memiliki akses ke mata pelajaran tersebut.');
                 }
+
+                // Validasi Finalisasi: Tombol simpan finalisasi HANYA aktif jika kelas & mapel milik guru ini
+                $isAuthorizedFinalize = Pembelajaran::where('id_guru', $id_guru_filter)
+                    ->where('id_kelas', $id_kelas)
+                    ->where('id_mapel', $id_mapel)
+                    ->exists();
             }
 
             $bobot = BobotNilai::where('tahun_ajaran', $tahun_ajaran)
@@ -403,7 +396,7 @@ class RekapNilaiController extends Controller
                 ->where('status_data', '!=', 'draft')
                 ->exists();
 
-            if (!$isLocked && count($dataSiswa) > 0 && $totalSiswaMemenuhiTarget === count($dataSiswa)) {
+            if ($isAuthorizedFinalize && !$isLocked && count($dataSiswa) > 0 && $totalSiswaMemenuhiTarget === count($dataSiswa)) {
                 $canSave = true;
             }
         }
@@ -422,7 +415,7 @@ class RekapNilaiController extends Controller
             'kelas', 'mapelList', 'dataSiswa', 'bobotInfo',
             'id_kelas', 'id_mapel', 'semesterRaw', 'semesterInt', 'tahun_ajaran',
             'semesterList', 'tahunAjaranList', 'seasonOpen', 'seasonMessage', 'seasonDetail',
-            'isLocked', 'canSave', 'totalSiswaMemenuhiTarget', 'batasMinimalSumatif',
+            'isLocked', 'canSave', 'isAuthorizedFinalize', 'totalSiswaMemenuhiTarget', 'batasMinimalSumatif',
             'isGuru', 'id_guru_filter', 'guruList'
         );
     }
@@ -496,6 +489,20 @@ class RekapNilaiController extends Controller
         $semesterRaw  = $request->semester;
         $semesterInt  = (strtoupper($semesterRaw) == 'GENAP' || $semesterRaw == '2') ? 2 : 1;
         $tahun_ajaran = trim($request->tahun_ajaran);
+
+        // Gatekeeper Kepemilikan Mapel & Kelas untuk Guru
+        $user = Auth::user();
+        $isGuru = !$user->hasAnyRole(['developer', 'admin_erapor', 'guru_erapor']);
+        if ($isGuru) {
+            $isAuthorized = Pembelajaran::where('id_guru', $user->id_guru)
+                ->where('id_kelas', $id_kelas)
+                ->where('id_mapel', $id_mapel)
+                ->exists();
+
+            if (!$isAuthorized) {
+                return redirect()->back()->with('error', 'Gagal Simpan: Anda hanya dapat memfinalisasi nilai pada kelas dan mata pelajaran yang Anda ampu.');
+            }
+        }
 
         // Gatekeeper Season
         $seasonCheck = $this->checkSeason($tahun_ajaran, $semesterInt);

@@ -80,7 +80,7 @@
                     </div>
 
                     @if($isGuru)
-                        {{-- 🟢 ALUR GURU: MAPEL -> KELAS --}}
+                        {{-- 🟢 ALUR GURU: MAPEL (TERKUNCI KE PENGAMPU) -> KELAS (TERBUKA SEMUA) --}}
                         <div class="col-md-3">
                             <label class="form-label fw-bold text-xs text-uppercase text-secondary">Mata Pelajaran (Guru)</label>
                             <select name="id_mapel" id="mapel_filter_guru" class="form-select border-secondary ps-2" onchange="handleFilterChange('mapel_guru')">
@@ -92,7 +92,7 @@
                         </div>
                         <div class="col-md-3">
                             <label class="form-label fw-bold text-xs text-uppercase text-secondary">Pilih Kelas</label>
-                            <select name="id_kelas" id="kelas_filter_guru" class="form-select border-secondary ps-2" {{ empty($kelas) ? 'disabled' : '' }} onchange="handleFilterChange('kelas')">
+                            <select name="id_kelas" id="kelas_filter_guru" class="form-select border-secondary ps-2" onchange="handleFilterChange('kelas')">
                                 <option value="">- Pilih Kelas -</option>
                                 @foreach($kelas as $k)
                                     <option value="{{ $k->id_kelas }}" {{ $id_kelas == $k->id_kelas ? 'selected' : '' }}>{{ $k->nama_kelas }}</option>
@@ -172,6 +172,11 @@
                                     <span class="badge border border-white text-white fw-bold bg-transparent">
                                         Semester {{ $semesterRaw }} - {{ $tahun_ajaran }}
                                     </span>
+                                    @if(!($isAuthorizedFinalize ?? true))
+                                        <span class="badge bg-warning text-dark fw-bold ms-2">
+                                            <i class="fas fa-eye me-1"></i> Mode Lihat (Kelas Guru Lain)
+                                        </span>
+                                    @endif
                                 </div>
                                 <div class="col-md-4 text-end mt-4 mt-md-0">
                                     <div class="d-flex justify-content-md-end justify-content-between gap-4">
@@ -223,11 +228,16 @@
                     @php
                         $isLocked = $isLocked ?? false;
                         $canSave  = $canSave ?? false;
+                        $isAuthorizedFinalize = $isAuthorizedFinalize ?? true;
                         $totalSiswa = count($dataSiswa);
                         $totalSiswaMemenuhiTarget = $totalSiswaMemenuhiTarget ?? 0;
                         $batasMinimalSumatif = $batasMinimalSumatif ?? 3;
 
-                        if (!$seasonOpen) {
+                        if (!$isAuthorizedFinalize) {
+                            $gateColor = 'secondary';
+                            $gateIcon = 'fas fa-eye';
+                            $statusMessage = 'Mode Lihat Saja: Anda hanya dapat memfinalisasi nilai pada kelas dan mata pelajaran yang Anda ampu.';
+                        } elseif (!$seasonOpen) {
                             $gateColor = 'danger';
                             $gateIcon = 'fas fa-door-closed';
                             $statusMessage = $seasonMessage; 
@@ -269,14 +279,16 @@
                                     <i class="fas fa-file-excel me-2"></i> EXPORT EXCEL
                                 </a>
 
-                                @if($canSave && $seasonOpen)
-                                    <button type="button" onclick="confirmSimpan()" class="btn btn-primary bg-gradient-primary btn-lg mb-0 shadow-sm text-nowrap">
-                                        <i class="fas fa-save me-2"></i> SIMPAN FINALISASI
-                                    </button>
-                                @else
-                                    <button type="button" class="btn btn-secondary btn-lg mb-0 cursor-not-allowed opacity-6 text-nowrap" disabled>
-                                        <i class="{{ $gateIcon }} me-2"></i> TERKUNCI
-                                    </button>
+                                @if($isAuthorizedFinalize)
+                                    @if($canSave && $seasonOpen)
+                                        <button type="button" onclick="confirmSimpan()" class="btn btn-primary bg-gradient-primary btn-lg mb-0 shadow-sm text-nowrap">
+                                            <i class="fas fa-save me-2"></i> SIMPAN FINALISASI
+                                        </button>
+                                    @else
+                                        <button type="button" class="btn btn-secondary btn-lg mb-0 cursor-not-allowed opacity-6 text-nowrap" disabled>
+                                            <i class="{{ $gateIcon }} me-2"></i> TERKUNCI
+                                        </button>
+                                    @endif
                                 @endif
                             </div>
                         </div>
@@ -397,7 +409,7 @@
 
 {{-- OVERLAY LOADING --}}
 <div id="loadingOverlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.7); justify-content: center; align-items: center; color: white; font-size: 1.5rem; z-index: 999999;">
-    <div class="d-flex flex-column align-items-center">
+    <div class="d-flex flex-column align-items: center">
         <div class="spinner-border text-light mb-3" style="width: 3rem; height: 3rem;" role="status"></div> 
         <span>Sedang memproses data...</span>
     </div>
@@ -410,13 +422,10 @@
     var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'))
     var tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) { return new bootstrap.Tooltip(tooltipTriggerEl) })
 
-    // SCRIPT UX BARU: Mencegah Reset Mapel Saat Ganti Kelas
     function handleFilterChange(source) {
         if (source === 'guru') {
             $('#kelas_filter_guru').val('');
             $('#mapel_filter_guru').val('');
-        } else if (source === 'mapel_guru') {
-            $('#kelas_filter_guru').val('');
         }
 
         $('#loadingOverlay').find('span').text('Memuat filter...');
