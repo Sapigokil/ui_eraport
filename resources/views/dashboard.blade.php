@@ -78,6 +78,36 @@
         align-items: center;
         gap: 8px;
     }
+    /* Foldable Deskripsi Pengumuman */
+    .event-desc-text {
+        line-height: 1.6;
+        opacity: 0.95;
+        white-space: pre-line;
+        word-break: break-word;
+    }
+    .event-desc-text.is-collapsed {
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+    .toggle-event-desc-btn {
+        font-size: 11.5px;
+        font-weight: 700;
+        color: #1e293b;
+        background: rgba(255, 255, 255, 0.65);
+        border: 1px solid rgba(15, 23, 42, 0.18);
+        border-radius: 6px;
+        padding: 2px 9px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        transition: background-color 0.15s ease;
+    }
+    .toggle-event-desc-btn:hover {
+        background: rgba(255, 255, 255, 0.95);
+    }
 </style>
 
 <main class="main-content position-relative max-height-vh-100 h-100 border-radius-lg">
@@ -182,7 +212,7 @@
 
             <div class="p-3 p-md-4">
                 @if($events->count() > 0)
-                    <div class="row g-3">
+                    <div class="row g-3 align-items-start">
                         @foreach($events as $event)
                             @php
                                 $isAcara     = ($event->kategori == 'Acara');
@@ -193,7 +223,7 @@
                             @endphp
 
                             <div class="col-md-6 event-item-col" data-kategori="{{ $event->kategori }}">
-                                <div class="p-3 rounded-3 h-100 position-relative shadow-xs"
+                                <div class="p-3 rounded-3 position-relative shadow-xs"
                                      style="background-color: {{ $cardBg }}; border: 1.5px solid {{ $cardBorder }}; border-left-width: 6px;">
 
                                     <button type="button"
@@ -214,7 +244,7 @@
                                             </span>
                                         </div>
 
-                                        {{-- Isi Pengumuman --}}
+                                        {{-- Isi Pengumuman (Foldable) --}}
                                         <div class="flex-grow-1 pe-3">
                                             <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
                                                 <span class="badge {{ $badgeClass }} text-xs px-2 py-1">
@@ -226,15 +256,22 @@
                                             </div>
 
                                             <h6 class="text-sm font-weight-bolder text-dark mb-1">{{ $event->judul }}</h6>
-                                            <div class="text-xs text-dark mb-2" style="line-height: 1.6; opacity: 0.95; white-space: pre-line;">{!! nl2br(e(trim($event->deskripsi))) !!}</div>
 
-                                            @if($event->lampiran)
-                                                <a href="{{ asset('storage/' . $event->lampiran) }}"
-                                                   target="_blank"
-                                                   class="btn btn-xs btn-dark mb-0 py-1 px-2">
-                                                    <i class="fas fa-paperclip me-1"></i> Lihat Lampiran
-                                                </a>
-                                            @endif
+                                            <div class="text-xs text-dark mb-2 event-desc-text is-collapsed">{!! nl2br(e(trim($event->deskripsi))) !!}</div>
+
+                                            <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
+                                                <button type="button" class="toggle-event-desc-btn d-none" aria-expanded="false">
+                                                    <i class="fas fa-chevron-down"></i> <span>Baca selengkapnya</span>
+                                                </button>
+
+                                                @if($event->lampiran)
+                                                    <a href="{{ asset('storage/' . $event->lampiran) }}"
+                                                       target="_blank"
+                                                       class="btn btn-xs btn-dark mb-0 py-1 px-2">
+                                                        <i class="fas fa-paperclip me-1"></i> Lihat Lampiran
+                                                    </a>
+                                                @endif
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
@@ -742,7 +779,44 @@
 @push('scripts')
 <script>
 document.addEventListener('DOMContentLoaded', () => {
-    // 1. Filter Kategori Pengumuman & Agenda (Client-side)
+    // 1. Foldable Deskripsi Pengumuman (Tampilkan tombol hanya jika teks > 3 baris)
+    const refreshEventToggleButtons = () => {
+        document.querySelectorAll('.event-item-col').forEach(col => {
+            if (col.style.display === 'none') return;
+
+            const descEl = col.querySelector('.event-desc-text');
+            const toggleBtn = col.querySelector('.toggle-event-desc-btn');
+            if (!descEl || !toggleBtn) return;
+
+            // Cek apakah konten lebih panjang dari tinggi tampilan 3 baris saat terlipat
+            if (descEl.classList.contains('is-collapsed')) {
+                if (descEl.scrollHeight > descEl.clientHeight + 2) {
+                    toggleBtn.classList.remove('d-none');
+                } else {
+                    toggleBtn.classList.add('d-none');
+                }
+            }
+        });
+    };
+
+    refreshEventToggleButtons();
+    window.addEventListener('resize', refreshEventToggleButtons);
+
+    document.querySelectorAll('.toggle-event-desc-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const cardBody = btn.closest('.flex-grow-1');
+            const descEl = cardBody ? cardBody.querySelector('.event-desc-text') : null;
+            if (!descEl) return;
+
+            const isCollapsed = descEl.classList.toggle('is-collapsed');
+            btn.setAttribute('aria-expanded', String(!isCollapsed));
+            btn.innerHTML = isCollapsed
+                ? '<i class="fas fa-chevron-down"></i> <span>Baca selengkapnya</span>'
+                : '<i class="fas fa-chevron-up"></i> <span>Sembunyikan</span>';
+        });
+    });
+
+    // 2. Filter Kategori Pengumuman & Agenda (Client-side)
     const eventFilterBtns = document.querySelectorAll('.filter-event-btn');
     const eventCols = document.querySelectorAll('.event-item-col');
 
@@ -760,6 +834,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const kat = col.getAttribute('data-kategori');
                 col.style.display = (filter === 'all' || kat === filter) ? 'block' : 'none';
             });
+
+            refreshEventToggleButtons();
         });
     });
 
@@ -772,7 +848,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const progressData   = @json($progressData ?? []);
     const statistikNilai = @json($statistikNilai ?? []);
 
-    // 2. BAR CHART - PROGRESS INPUT NILAI
+    // 3. BAR CHART - PROGRESS INPUT NILAI
     const progressCanvas = document.getElementById('progressChart');
     if (progressCanvas) {
         const barColors = progressData.map(val => {
@@ -827,7 +903,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // 3. DONUT CHART - STATISTIK SEBARAN NILAI
+    // 4. DONUT CHART - STATISTIK SEBARAN NILAI
     const donutCanvas = document.getElementById('chart-donut');
     if (donutCanvas) {
         new Chart(donutCanvas, {
