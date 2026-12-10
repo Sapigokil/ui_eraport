@@ -226,9 +226,7 @@
                                             </div>
 
                                             <h6 class="text-sm font-weight-bolder text-dark mb-1">{{ $event->judul }}</h6>
-                                            <p class="text-xs text-dark mb-2" style="line-height: 1.55; opacity: 0.9;">
-                                                {{ $event->deskripsi }}
-                                            </p>
+                                            <div class="text-xs text-dark mb-2" style="line-height: 1.6; opacity: 0.95; white-space: pre-line;">{!! nl2br(e(trim($event->deskripsi))) !!}</div>
 
                                             @if($event->lampiran)
                                                 <a href="{{ asset('storage/' . $event->lampiran) }}"
