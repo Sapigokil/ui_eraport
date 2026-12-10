@@ -233,12 +233,20 @@ class RekapNilaiController extends Controller
             }
             $agamaList = !empty($syaratAgama) ? $this->getAgamaAliases($syaratAgama) : [];
 
+            // Cek status kunci kelas & mapel terlebih dahulu
+            $isLocked = DB::table('nilai_akhir')
+                ->where('id_kelas', $id_kelas)
+                ->where('id_mapel', $id_mapel)
+                ->where('semester', $semesterInt)
+                ->where('tahun_ajaran', $tahun_ajaran)
+                ->where('status_data', '!=', 'draft')
+                ->exists();
+
             // =========================================================================
             // RESOLUSI DAFTAR SISWA BERDASARKAN TAHUN AJARAN (AKTIF VS RIWAYAT LAMPAU)
             // =========================================================================
             if ($isTahunAktif) {
                 // Tahun ajaran berjalan: HANYA siswa yang berada di kelas ini dan berstatus 'aktif'
-                // (Siswa yang sudah 'lulus' atau keluar tidak akan tampil)
                 $siswaQuery = DB::table('siswa')
                     ->leftJoin('detail_siswa', 'siswa.id_siswa', '=', 'detail_siswa.id_siswa')
                     ->where('siswa.id_kelas', $id_kelas)
@@ -334,6 +342,7 @@ class RekapNilaiController extends Controller
             foreach ($siswa as $s) {
                 $sumatifCollection = DB::table('sumatif')->where([
                     'id_siswa'     => $s->id_siswa,
+                    'id_kelas'     => $id_kelas,
                     'id_mapel'     => $id_mapel,
                     'semester'     => $semesterInt,
                     'tahun_ajaran' => $tahun_ajaran,
@@ -341,6 +350,7 @@ class RekapNilaiController extends Controller
 
                 $projectRow = DB::table('project')->where([
                     'id_siswa'     => $s->id_siswa,
+                    'id_kelas'     => $id_kelas,
                     'id_mapel'     => $id_mapel,
                     'semester'     => $semesterInt,
                     'tahun_ajaran' => $tahun_ajaran,
@@ -351,13 +361,18 @@ class RekapNilaiController extends Controller
 
                 $saved = DB::table('nilai_akhir')->where([
                     'id_siswa'     => $s->id_siswa,
+                    'id_kelas'     => $id_kelas,
                     'id_mapel'     => $id_mapel,
                     'semester'     => $semesterInt,
                     'tahun_ajaran' => $tahun_ajaran,
                 ])->first();
 
-                $nilaiFinal = $saved ? $saved->nilai_akhir : $hasil['nilai_akhir'];
-                $deskripsi  = $saved ? $saved->capaian_akhir : $this->generateDeskripsi($s->id_siswa, $id_mapel, $semesterInt, $tahun_ajaran);
+                // Jika belum dikunci (Final/Cetak), selalu tampilkan hasil kalkulasi rumus terbaru
+                // agar setiap perubahan nilai Sumatif/Project langsung terhitung ulang
+                $nilaiFinal = ($isLocked && $saved) ? $saved->nilai_akhir : $hasil['nilai_akhir'];
+                $deskripsi  = ($isLocked && $saved)
+                    ? $saved->capaian_akhir
+                    : $this->generateDeskripsi($s->id_siswa, $id_kelas, $id_mapel, $semesterInt, $tahun_ajaran);
 
                 $jumlahSumatifSiswa = $sumatifCollection->filter(function ($item) {
                     return !is_null($item->nilai);
@@ -387,14 +402,6 @@ class RekapNilaiController extends Controller
                     'na_rumus'    => $hasil['nilai_akhir'],
                 ];
             }
-
-            $isLocked = DB::table('nilai_akhir')
-                ->where('id_kelas', $id_kelas)
-                ->where('id_mapel', $id_mapel)
-                ->where('semester', $semesterInt)
-                ->where('tahun_ajaran', $tahun_ajaran)
-                ->where('status_data', '!=', 'draft')
-                ->exists();
 
             if ($isAuthorizedFinalize && !$isLocked && count($dataSiswa) > 0 && $totalSiswaMemenuhiTarget === count($dataSiswa)) {
                 $canSave = true;
@@ -571,31 +578,37 @@ class RekapNilaiController extends Controller
                 }
 
                 $sumatifCollection = DB::table('sumatif')->where([
-                    'id_siswa' => $id_siswa, 'id_mapel' => $id_mapel,
-                    'semester' => $semesterInt, 'tahun_ajaran' => $tahun_ajaran
+                    'id_siswa'     => $id_siswa,
+                    'id_kelas'     => $id_kelas,
+                    'id_mapel'     => $id_mapel,
+                    'semester'     => $semesterInt,
+                    'tahun_ajaran' => $tahun_ajaran
                 ])->get();
 
                 $projectRow = DB::table('project')->where([
-                    'id_siswa' => $id_siswa, 'id_mapel' => $id_mapel,
-                    'semester' => $semesterInt, 'tahun_ajaran' => $tahun_ajaran
+                    'id_siswa'     => $id_siswa,
+                    'id_kelas'     => $id_kelas,
+                    'id_mapel'     => $id_mapel,
+                    'semester'     => $semesterInt,
+                    'tahun_ajaran' => $tahun_ajaran
                 ])->first();
                 $nilaiP = $projectRow ? $projectRow->nilai : 0;
 
                 $hasil = NilaiCalculator::process($sumatifCollection, $nilaiP, $bobot);
 
-                $nilaiFinal = (isset($val['nilai_akhir']) && is_numeric($val['nilai_akhir']))
-                    ? (int) $val['nilai_akhir']
-                    : $hasil['nilai_akhir'];
-
-                $deskripsiFix = $this->generateDeskripsi($id_siswa, $id_mapel, $semesterInt, $tahun_ajaran);
+                // Selalu gunakan hasil kalkulasi rumus terbaru saat menyimpan finalisasi
+                $nilaiFinal = $hasil['nilai_akhir'];
+                $deskripsiFix = $this->generateDeskripsi($id_siswa, $id_kelas, $id_mapel, $semesterInt, $tahun_ajaran);
 
                 DB::table('nilai_akhir')->updateOrInsert(
                     [
-                        'id_siswa' => $id_siswa, 'id_mapel' => $id_mapel,
-                        'semester' => $semesterInt, 'tahun_ajaran' => $tahun_ajaran
+                        'id_siswa'     => $id_siswa,
+                        'id_kelas'     => $id_kelas,
+                        'id_mapel'     => $id_mapel,
+                        'semester'     => $semesterInt,
+                        'tahun_ajaran' => $tahun_ajaran
                     ],
                     array_merge($hasil['s_vals'], [
-                        'id_kelas' => $id_kelas,
                         'rata_sumatif'  => $hasil['rata_sumatif'],
                         'bobot_sumatif' => $hasil['bobot_sumatif'],
                         'nilai_project' => $hasil['nilai_project'],
@@ -639,15 +652,15 @@ class RekapNilaiController extends Controller
         return ['is_open' => true, 'message' => 'Aman'];
     }
 
-    private function generateDeskripsi($id_siswa, $id_mapel, $semester, $tahun_ajaran)
+    private function generateDeskripsi($id_siswa, $id_kelas, $id_mapel, $semester, $tahun_ajaran)
     {
         $sumatif = DB::table('sumatif')
-            ->where(['id_siswa' => $id_siswa, 'id_mapel' => $id_mapel, 'semester' => $semester, 'tahun_ajaran' => $tahun_ajaran])
+            ->where(['id_siswa' => $id_siswa, 'id_kelas' => $id_kelas, 'id_mapel' => $id_mapel, 'semester' => $semester, 'tahun_ajaran' => $tahun_ajaran])
             ->whereNotNull('nilai')
             ->get()->map(function($item) { return ['nilai' => (float) $item->nilai, 'tp' => $item->tujuan_pembelajaran]; });
 
         $project = DB::table('project')
-            ->where(['id_siswa' => $id_siswa, 'id_mapel' => $id_mapel, 'semester' => $semester, 'tahun_ajaran' => $tahun_ajaran])
+            ->where(['id_siswa' => $id_siswa, 'id_kelas' => $id_kelas, 'id_mapel' => $id_mapel, 'semester' => $semester, 'tahun_ajaran' => $tahun_ajaran])
             ->get()->map(function($item) { return ['nilai' => (float) $item->nilai, 'tp' => $item->tujuan_pembelajaran]; });
 
         $semuaNilai = $sumatif->merge($project)->filter(function($item) { return !empty(trim((string)$item['tp'])); });
