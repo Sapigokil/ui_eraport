@@ -30,13 +30,12 @@ class SbaController extends Controller
     }
 
     /**
-     * Helper Private: Ambil daftar Mata Pelajaran aktif (is_active = 1)
+     * Helper Private: Ambil daftar Mata Pelajaran aktif (is_active = 1) urut sesuai abjad
      */
     private function getActiveMapels()
     {
         return MataPelajaran::where('is_active', 1)
-            ->orderBy('urutan')
-            ->orderBy('nama_mapel')
+            ->orderBy('nama_mapel', 'asc')
             ->get(['id_mapel', 'nama_mapel', 'nama_singkat', 'id_guru']);
     }
 
@@ -1421,7 +1420,7 @@ class SbaController extends Controller
         ]);
 
         try {
-            $file = $request->file('excel_file');
+            $file = $request->file_excel ?? $request->file('excel_file');
             $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($file->getPathname());
             $sheet = $spreadsheet->getActiveSheet();
             $rows = $sheet->toArray(null, true, true, false);

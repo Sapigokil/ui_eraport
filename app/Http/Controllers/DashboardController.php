@@ -99,9 +99,9 @@ class DashboardController extends Controller
         $semesterList = ['Ganjil', 'Genap'];
                 
         // =====================
-        // CARD STATISTIK UTAMA
+        // CARD STATISTIK UTAMA (HANYA SISWA AKTIF)
         // =====================
-        $totalSiswa = Siswa::count();
+        $totalSiswa = Siswa::where('status', 'aktif')->count();
         $totalGuru  = Guru::count();
         $totalKelas = Kelas::count();
         $totalMapel = MataPelajaran::count();
@@ -395,7 +395,9 @@ class DashboardController extends Controller
                 ->whereIn('id_kelas', $kelasIds)
                 ->pluck('id_kelas');
 
-            $totalTarget = Siswa::whereIn('id_kelas', $kelasMapel)->count();
+            $totalTarget = Siswa::whereIn('id_kelas', $kelasMapel)
+                ->where('status', 'aktif')
+                ->count();
             if ($totalTarget === 0) continue;
 
             $totalSudah = NilaiAkhir::whereIn('id_kelas', $kelasMapel)
@@ -444,7 +446,9 @@ class DashboardController extends Controller
                 ->whereIn('id_kelas', $kelasIds)
                 ->pluck('id_kelas');
 
-            $totalTarget = Siswa::whereIn('id_kelas', $kelasMapel)->count();
+            $totalTarget = Siswa::whereIn('id_kelas', $kelasMapel)
+                ->where('status', 'aktif')
+                ->count();
             if ($totalTarget === 0) continue;
 
             $totalSudah = NilaiAkhir::whereIn('id_kelas', $kelasMapel)
