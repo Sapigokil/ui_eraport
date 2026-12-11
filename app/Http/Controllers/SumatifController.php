@@ -530,12 +530,17 @@ class SumatifController extends Controller
                     'tahun_ajaran' => $request->tahun_ajaran,
                 ])->exists();
 
-                if (!$cekSumatifSebelumnya) return back()->with('error', "Gagal pada Siswa ID {$id_siswa}: Sumatif {$sumatifSekarang} tidak bisa diinput karena Sumatif {$sumatifSebelumnya} belum ada.");
+                if (!$cekSumatifSebelumnya) {
+                    $namaSiswa = Siswa::where('id_siswa', $id_siswa)->value('nama_siswa') ?? "ID {$id_siswa}";
+                    return back()->withInput()->with('error', "Gagal pada siswa {$namaSiswa}: Sumatif {$sumatifSekarang} tidak bisa diinput karena Sumatif {$sumatifSebelumnya} belum ada.");
+                }
             }
 
             $tujuanPembelajaran = trim((string) $rawTP);
-            if ($tujuanPembelajaran === '') return back()->with('error', 'Gagal: Nilai diisi tetapi Tujuan Pembelajaran kosong pada baris ke-' . ($i + 1));
-            if (preg_match('/[[:punct:]]$/', $tujuanPembelajaran)) return back()->withInput()->with('error', 'Gagal pada Baris ' . ($i + 1) . ': Tujuan Pembelajaran tidak boleh diakhiri tanda baca.');
+            if ($tujuanPembelajaran === '') {
+                $namaSiswa = Siswa::where('id_siswa', $id_siswa)->value('nama_siswa') ?? "Baris ke-" . ($i + 1);
+                return back()->withInput()->with('error', "Gagal pada siswa {$namaSiswa}: Nilai diisi tetapi Tujuan Pembelajaran masih kosong.");
+            }
 
             Sumatif::updateOrCreate(
                 [
@@ -623,17 +628,27 @@ class SumatifController extends Controller
             'tahun_ajaran' => 'required',
         ]);
 
-        $filters = $request->only(['id_kelas', 'id_mapel', 'semester', 'tahun_ajaran', 'sumatif']);
+        $filters   = $request->only(['id_kelas', 'id_mapel', 'semester', 'tahun_ajaran', 'sumatif']);
         $sumatifId = $filters['sumatif'];
 
         try {
             $import = new SumatifImport($filters);
             Excel::import($import, $request->file('file_excel'));
 
-            $totalStored = $import->getStoredCount();
-            $totalSkipped = $import->getSkippedCount();
+            $totalStored    = $import->getStoredCount();
+            $totalSkipped   = $import->getSkippedCount();
+            $skippedReasons = $import->getSkippedReasons();
 
-            $message = "Import selesai. Berhasil disimpan: **{$totalStored} baris**. Dilewati: **{$totalSkipped} baris**.";
+            $message = "Import selesai. Berhasil disimpan: <strong>{$totalStored} baris</strong>. Dilewati: <strong>{$totalSkipped} baris</strong>.";
+
+            if ($totalSkipped > 0 && !empty($skippedReasons)) {
+                $listItems = '';
+                foreach ($skippedReasons as $reason) {
+                    $listItems .= '<li>' . e($reason) . '</li>';
+                }
+                $message .= '<div class="mt-2"><strong>Rincian baris yang dilewati:</strong><ul class="mb-0 ps-3 mt-1">' . $listItems . '</ul></div>';
+            }
+
             return redirect()->route('nilai.sumatif.s' . $sumatifId, $request->query())->with('success', $message);
 
         } catch (\Maatwebsite\Excel\Validators\ValidationException $e) {

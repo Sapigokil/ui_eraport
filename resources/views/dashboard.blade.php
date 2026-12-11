@@ -212,7 +212,7 @@
 
             <div class="p-3 p-md-4">
                 @if($events->count() > 0)
-                    <div class="row g-3 align-items-start">
+                    <div class="row g-3">
                         @foreach($events as $event)
                             @php
                                 $isAcara     = ($event->kategori == 'Acara');
@@ -222,7 +222,7 @@
                                 $iconTitle   = $isAcara ? 'fa-calendar-check' : 'fa-bell';
                             @endphp
 
-                            <div class="col-md-6 event-item-col" data-kategori="{{ $event->kategori }}">
+                            <div class="col-12 event-item-col" data-kategori="{{ $event->kategori }}">
                                 <div class="p-3 rounded-3 position-relative shadow-xs"
                                      style="background-color: {{ $cardBg }}; border: 1.5px solid {{ $cardBorder }}; border-left-width: 6px;">
 
