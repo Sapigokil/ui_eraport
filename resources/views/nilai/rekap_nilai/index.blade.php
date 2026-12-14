@@ -222,38 +222,69 @@
             </div>
             @endif
 
-            {{-- 3. AREA AKSI / TRIGGER (GATEKEEPER STYLE BERLAPIS) --}}
+            {{-- 3. AREA STATUS & AKSI FINALISASI --}}
             <div class="row mb-4">
                 <div class="col-12">
                     @php
                         $isLocked = $isLocked ?? false;
                         $canSave  = $canSave ?? false;
+                        $hasUpdate = $hasUpdate ?? false;
                         $isAuthorizedFinalize = $isAuthorizedFinalize ?? true;
                         $totalSiswa = count($dataSiswa);
                         $totalSiswaMemenuhiTarget = $totalSiswaMemenuhiTarget ?? 0;
                         $batasMinimalSumatif = $batasMinimalSumatif ?? 3;
+                        $isAllSaved = ($totalSiswa > 0 && $sudahSimpan === $totalSiswa);
+
+                        $btnLabel = 'SIMPAN FINALISASI';
+                        $btnColor = 'primary';
+                        $btnIcon  = 'fas fa-save';
 
                         if (!$isAuthorizedFinalize) {
-                            $gateColor = 'secondary';
-                            $gateIcon = 'fas fa-eye';
-                            $statusMessage = 'Mode Lihat Saja: Anda hanya dapat memfinalisasi nilai pada kelas dan mata pelajaran yang Anda ampu.';
+                            $gateColor     = 'secondary';
+                            $gateIcon      = 'fas fa-eye';
+                            $statusTitle   = 'Mode Lihat Saja';
+                            $statusMessage = 'Anda hanya dapat memfinalisasi nilai pada kelas dan mata pelajaran yang Anda ampu.';
                         } elseif (!$seasonOpen) {
-                            $gateColor = 'danger';
-                            $gateIcon = 'fas fa-door-closed';
+                            $gateColor     = 'danger';
+                            $gateIcon      = 'fas fa-door-closed';
+                            $statusTitle   = 'Akses Finalisasi Ditutup';
                             $statusMessage = $seasonMessage; 
                         } elseif ($isLocked) {
-                            $gateColor = 'warning';
-                            $gateIcon = 'fas fa-lock';
-                            $statusMessage = 'Data telah dikunci (Status: Final/Cetak). Hubungi Wali Kelas jika ada revisi nilai.';
+                            $gateColor     = 'dark';
+                            $gateIcon      = 'fas fa-lock';
+                            $statusTitle   = 'Data Sudah Dikunci (Final / Cetak)';
+                            $statusMessage = 'Nilai sudah dikunci oleh Wali Kelas/Admin. Hubungi Wali Kelas jika ada revisi nilai.';
                         } elseif ($totalSiswaMemenuhiTarget < $totalSiswa) {
-                            $gateColor = 'danger';
-                            $gateIcon = 'fas fa-times-circle';
-                            $kurang = $totalSiswa - $totalSiswaMemenuhiTarget;
-                            $statusMessage = "Akses Finalisasi ditutup. Terdapat $kurang siswa yang belum memenuhi syarat minimal nilai Sumatif ($batasMinimalSumatif nilai).";
+                            $kurang        = $totalSiswa - $totalSiswaMemenuhiTarget;
+                            $gateColor     = 'danger';
+                            $gateIcon      = 'fas fa-exclamation-circle';
+                            $statusTitle   = 'Nilai Belum Lengkap — Silakan Lengkapi Terlebih Dahulu';
+                            $statusMessage = "Terdapat $kurang siswa yang belum memenuhi syarat minimal nilai Sumatif ($batasMinimalSumatif nilai). Lengkapi nilai terlebih dahulu sebelum melakukan finalisasi.";
+                        } elseif ($hasUpdate) {
+                            $gateColor     = 'warning';
+                            $gateIcon      = 'fas fa-sync-alt';
+                            $statusTitle   = 'Ada Pembaharuan Nilai — Silakan Finalisasi Ulang';
+                            $statusMessage = 'Terdeteksi perubahan pada nilai Sumatif atau Project setelah finalisasi terakhir. Klik tombol FINALISASI ULANG agar nilai terbaru tersimpan ke Ledger dan Rapor.';
+                            $btnLabel      = 'FINALISASI ULANG';
+                            $btnColor      = 'warning';
+                            $btnIcon       = 'fas fa-sync-alt';
+                        } elseif (!$isAllSaved) {
+                            $belumSimpan   = $totalSiswa - $sudahSimpan;
+                            $gateColor     = 'warning';
+                            $gateIcon      = 'fas fa-bell';
+                            $statusTitle   = 'Nilai Sudah Lengkap — Jangan Lupa Klik Finalisasi!';
+                            $statusMessage = "Seluruh siswa telah memenuhi syarat minimal nilai, namun data belum difinalisasi ($belumSimpan siswa masih berstatus DRAFT). Klik SIMPAN FINALISASI sekarang agar nilai masuk ke Ledger Wali Kelas.";
+                            $btnLabel      = 'SIMPAN FINALISASI';
+                            $btnColor      = 'primary';
+                            $btnIcon       = 'fas fa-save';
                         } else {
-                            $gateColor = 'primary';
-                            $gateIcon = 'fas fa-door-open';
-                            $statusMessage = 'Seluruh siswa telah memenuhi syarat minimal nilai. Sistem siap memfinalisasi data.';
+                            $gateColor     = 'success';
+                            $gateIcon      = 'fas fa-check-circle';
+                            $statusTitle   = 'Data Sudah Tersimpan & Terfinalisasi';
+                            $statusMessage = "Seluruh nilai akhir ($sudahSimpan / $totalSiswa siswa) sudah tersimpan ke sistem dan masuk ke Ledger. Jika melakukan perubahan nilai, silakan klik finalisasi ulang.";
+                            $btnLabel      = 'FINALISASI ULANG';
+                            $btnColor      = 'outline-success';
+                            $btnIcon       = 'fas fa-check-double';
                         }
                     @endphp
 
@@ -261,10 +292,10 @@
                         <div class="card-body d-flex flex-column flex-md-row justify-content-between align-items-center p-3">
                             <div class="pe-md-4 mb-3 mb-md-0">
                                 <h5 class="mb-1 text-dark font-weight-bold">
-                                    <i class="fas fa-check-circle me-2 text-{{ $gateColor }}"></i> Aksi Finalisasi
+                                    <i class="{{ $gateIcon }} me-2 text-{{ $gateColor }}"></i> {{ $statusTitle }}
                                 </h5>
-                                <p class="text-sm text-{{ $gateColor }} font-weight-bold mb-0">
-                                    <i class="{{ $gateIcon }} me-1"></i> {{ $statusMessage }}
+                                <p class="text-sm {{ $gateColor === 'warning' ? 'text-dark' : 'text-' . $gateColor }} font-weight-bold mb-0">
+                                    {{ $statusMessage }}
                                 </p>
                             </div>
                             <div class="d-flex flex-wrap align-items-center gap-2">
@@ -281,8 +312,8 @@
 
                                 @if($isAuthorizedFinalize)
                                     @if($canSave && $seasonOpen)
-                                        <button type="button" onclick="confirmSimpan()" class="btn btn-primary bg-gradient-primary btn-lg mb-0 shadow-sm text-nowrap">
-                                            <i class="fas fa-save me-2"></i> SIMPAN FINALISASI
+                                        <button type="button" onclick="confirmSimpan()" class="btn btn-{{ $btnColor }} {{ str_starts_with($btnColor, 'outline-') ? '' : 'bg-gradient-' . $btnColor }} btn-lg mb-0 shadow-sm text-nowrap">
+                                            <i class="{{ $btnIcon }} me-2"></i> {{ $btnLabel }}
                                         </button>
                                     @else
                                         <button type="button" class="btn btn-secondary btn-lg mb-0 cursor-not-allowed opacity-6 text-nowrap" disabled>
@@ -378,9 +409,13 @@
                                                     <input type="hidden" name="data[{{ $s->id_siswa }}][deskripsi]" value="{{ $s->deskripsi }}">
                                                 </td>
                                                 <td class="text-center align-middle">
-                                                    <span class="badge badge-sm {{ $s->is_saved ? 'bg-gradient-success' : 'bg-gradient-secondary' }}">
-                                                        {{ $s->is_saved ? 'TERSIMPAN' : 'DRAFT' }}
-                                                    </span>
+                                                    @if(!empty($s->is_updated))
+                                                        <span class="badge badge-sm bg-gradient-warning text-dark">PERLU FINALISASI ULANG</span>
+                                                    @elseif($s->is_saved)
+                                                        <span class="badge badge-sm bg-gradient-success">TERSIMPAN</span>
+                                                    @else
+                                                        <span class="badge badge-sm bg-gradient-secondary">DRAFT</span>
+                                                    @endif
                                                 </td>
                                             </tr>
                                             @endforeach

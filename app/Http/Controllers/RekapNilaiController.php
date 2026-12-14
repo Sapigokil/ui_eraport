@@ -127,12 +127,10 @@ class RekapNilaiController extends Controller
             ->first();
 
         // 4. LOGIKA DROPDOWN BERDASARKAN ROLE
-        // Dropdown Kelas dibuka semua untuk Guru maupun Admin
         $kelas = Kelas::orderBy('nama_kelas', 'asc')->get();
         $mapelList = collect();
 
         if ($isGuru) {
-            // ---> ALUR GURU: MAPEL TERKUNCI SESUAI PEMBELAJARAN GURU, KELAS TERBUKA SEMUA <---
             $mapelList = Pembelajaran::where('id_guru', $id_guru_filter)
                 ->whereHas('mapel', function ($q) { $q->where('is_active', 1); })
                 ->with(['mapel' => function ($q) { $q->where('is_active', 1); }])
@@ -143,7 +141,6 @@ class RekapNilaiController extends Controller
                 ->sortBy([['kategori', 'asc'], ['urutan', 'asc']])
                 ->values();
         } else {
-            // ---> ALUR ADMIN: KELAS DULU BARU MAPEL <---
             if ($id_kelas) {
                 $queryMapel = Pembelajaran::where('id_kelas', $id_kelas);
 
@@ -157,7 +154,6 @@ class RekapNilaiController extends Controller
                     ->map(fn($p) => $p->mapel)
                     ->filter();
 
-                // Sertakan juga mapel historis jika membuka tahun ajaran lampau
                 if (!$isTahunAktif) {
                     $histMapelIds = DB::table('nilai_akhir')
                         ->where('id_kelas', $id_kelas)
@@ -191,13 +187,13 @@ class RekapNilaiController extends Controller
         $bobotInfo = null;
         $isLocked = false;
         $canSave  = false;
+        $hasUpdate = false;
         $isAuthorizedFinalize = !$isGuru;
         $totalSiswaMemenuhiTarget = 0;
         $batasMinimalSumatif = 3;
 
         if ($id_kelas && $id_mapel) {
             if ($isGuru) {
-                // Validasi View: Guru hanya wajib terdaftar sebagai pengampu mapel tersebut (kelas bebas dilihat)
                 $hasMapelAccess = Pembelajaran::where('id_guru', $id_guru_filter)
                     ->where('id_mapel', $id_mapel)
                     ->exists();
@@ -206,7 +202,6 @@ class RekapNilaiController extends Controller
                     abort(403, 'Anda tidak memiliki akses ke mata pelajaran tersebut.');
                 }
 
-                // Validasi Finalisasi: Tombol simpan finalisasi HANYA aktif jika kelas & mapel milik guru ini
                 $isAuthorizedFinalize = Pembelajaran::where('id_guru', $id_guru_filter)
                     ->where('id_kelas', $id_kelas)
                     ->where('id_mapel', $id_mapel)
@@ -233,7 +228,6 @@ class RekapNilaiController extends Controller
             }
             $agamaList = !empty($syaratAgama) ? $this->getAgamaAliases($syaratAgama) : [];
 
-            // Cek status kunci kelas & mapel terlebih dahulu
             $isLocked = DB::table('nilai_akhir')
                 ->where('id_kelas', $id_kelas)
                 ->where('id_mapel', $id_mapel)
@@ -246,7 +240,6 @@ class RekapNilaiController extends Controller
             // RESOLUSI DAFTAR SISWA BERDASARKAN TAHUN AJARAN (AKTIF VS RIWAYAT LAMPAU)
             // =========================================================================
             if ($isTahunAktif) {
-                // Tahun ajaran berjalan: HANYA siswa yang berada di kelas ini dan berstatus 'aktif'
                 $siswaQuery = DB::table('siswa')
                     ->leftJoin('detail_siswa', 'siswa.id_siswa', '=', 'detail_siswa.id_siswa')
                     ->where('siswa.id_kelas', $id_kelas)
@@ -261,7 +254,6 @@ class RekapNilaiController extends Controller
                     ->orderBy('siswa.nama_siswa', 'asc')
                     ->get();
             } else {
-                // Tahun ajaran lampau: tarik dari riwayat kenaikan & snapshot transaksi kelas tersebut
                 $riwayatIds = DB::table('riwayat_kenaikan_kelas')
                     ->where('id_kelas_lama', $id_kelas)
                     ->where('tahun_ajaran_lama', $tahun_ajaran)
@@ -367,12 +359,27 @@ class RekapNilaiController extends Controller
                     'tahun_ajaran' => $tahun_ajaran,
                 ])->first();
 
-                // Jika belum dikunci (Final/Cetak), selalu tampilkan hasil kalkulasi rumus terbaru
-                // agar setiap perubahan nilai Sumatif/Project langsung terhitung ulang
+                $deskripsiRumus = $this->generateDeskripsi($s->id_siswa, $id_kelas, $id_mapel, $semesterInt, $tahun_ajaran);
+
                 $nilaiFinal = ($isLocked && $saved) ? $saved->nilai_akhir : $hasil['nilai_akhir'];
-                $deskripsi  = ($isLocked && $saved)
-                    ? $saved->capaian_akhir
-                    : $this->generateDeskripsi($s->id_siswa, $id_kelas, $id_mapel, $semesterInt, $tahun_ajaran);
+                $deskripsi  = ($isLocked && $saved) ? $saved->capaian_akhir : $deskripsiRumus;
+
+                // Deteksi apakah ada pembaharuan nilai/TP setelah guru terakhir kali menyimpan finalisasi
+                $isUpdated = false;
+                if (!$isLocked && $saved) {
+                    $lastSumatifAt = $sumatifCollection->max('updated_at');
+                    $lastProjectAt = $projectRow->updated_at ?? null;
+                    $lastRawAt     = max($lastSumatifAt, $lastProjectAt);
+
+                    $timestampNewer = ($lastRawAt && $saved->updated_at && strtotime($lastRawAt) > strtotime($saved->updated_at));
+                    $valueChanged   = ((float) $saved->nilai_akhir !== (float) $hasil['nilai_akhir'])
+                                   || (trim((string) $saved->capaian_akhir) !== trim((string) $deskripsiRumus));
+
+                    if ($timestampNewer || $valueChanged) {
+                        $isUpdated = true;
+                        $hasUpdate = true;
+                    }
+                }
 
                 $jumlahSumatifSiswa = $sumatifCollection->filter(function ($item) {
                     return !is_null($item->nilai);
@@ -399,6 +406,7 @@ class RekapNilaiController extends Controller
                     'nilai_akhir' => $nilaiFinal,
                     'deskripsi'   => $deskripsi,
                     'is_saved'    => $saved ? true : false,
+                    'is_updated'  => $isUpdated,
                     'na_rumus'    => $hasil['nilai_akhir'],
                 ];
             }
@@ -422,7 +430,7 @@ class RekapNilaiController extends Controller
             'kelas', 'mapelList', 'dataSiswa', 'bobotInfo',
             'id_kelas', 'id_mapel', 'semesterRaw', 'semesterInt', 'tahun_ajaran',
             'semesterList', 'tahunAjaranList', 'seasonOpen', 'seasonMessage', 'seasonDetail',
-            'isLocked', 'canSave', 'isAuthorizedFinalize', 'totalSiswaMemenuhiTarget', 'batasMinimalSumatif',
+            'isLocked', 'canSave', 'hasUpdate', 'isAuthorizedFinalize', 'totalSiswaMemenuhiTarget', 'batasMinimalSumatif',
             'isGuru', 'id_guru_filter', 'guruList'
         );
     }
