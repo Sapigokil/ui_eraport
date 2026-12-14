@@ -390,20 +390,48 @@ class MonitoringWaliController extends Controller
         $activeSeason = Season::where('is_active', 1)->first();
         
         if (!$activeSeason) {
-            return ['allowed' => false, 'message' => 'Season belum diatur oleh Admin.', 'icon' => 'fas fa-ban', 'color' => 'danger'];
+            return [
+                'allowed'   => false,
+                'title'     => 'Season Belum Diatur',
+                'message'   => 'Jadwal Season belum diatur oleh Admin.',
+                'icon'      => 'fas fa-ban',
+                'color'     => 'danger',
+                'btn_label' => 'GENERATE TERKUNCI',
+            ];
         }
         
         if ($activeSeason->is_open == 0) {
-            return ['allowed' => false, 'message' => 'Akses Generate Rapor sedang DITUTUP oleh Admin.', 'icon' => 'fas fa-lock', 'color' => 'danger'];
+            return [
+                'allowed'   => false,
+                'title'     => 'Akses Finalisasi Ditutup',
+                'message'   => 'Akses Generate Rapor sedang DITUTUP oleh Admin.',
+                'icon'      => 'fas fa-lock',
+                'color'     => 'danger',
+                'btn_label' => 'GENERATE TERKUNCI',
+            ];
         }
         
         $today = Carbon::today();
         if ($today->lt($activeSeason->start_date)) {
-            return ['allowed' => false, 'message' => 'Periode Generate Rapor BELUM DIMULAI.', 'icon' => 'fas fa-clock', 'color' => 'danger'];
+            return [
+                'allowed'   => false,
+                'title'     => 'Periode Belum Dimulai',
+                'message'   => 'Periode Generate Rapor BELUM DIMULAI.',
+                'icon'      => 'fas fa-clock',
+                'color'     => 'danger',
+                'btn_label' => 'GENERATE TERKUNCI',
+            ];
         }
         
         if ($today->gt($activeSeason->end_date)) {
-            return ['allowed' => false, 'message' => 'Periode Generate Rapor TELAH BERAKHIR.', 'icon' => 'fas fa-history', 'color' => 'danger'];
+            return [
+                'allowed'   => false,
+                'title'     => 'Periode Telah Berakhir',
+                'message'   => 'Periode Generate Rapor TELAH BERAKHIR.',
+                'icon'      => 'fas fa-history',
+                'color'     => 'danger',
+                'btn_label' => 'GENERATE TERKUNCI',
+            ];
         }
 
         $filterTahun = $periode['tahun_ajaran'];
@@ -411,11 +439,25 @@ class MonitoringWaliController extends Controller
         $filterSemInt = ($filterSemStr == 'Ganjil' || $filterSemStr == '1') ? 1 : 2;
 
         if ($filterTahun != $activeSeason->tahun_ajaran || $filterSemInt != $activeSeason->semester) {
-            return ['allowed' => false, 'message' => 'Generate Rapor hanya bisa dilakukan pada Tahun & Semester yang aktif.', 'icon' => 'fas fa-calendar-times', 'color' => 'danger'];
+            return [
+                'allowed'   => false,
+                'title'     => 'Periode Tidak Aktif',
+                'message'   => 'Generate Rapor hanya bisa dilakukan pada Tahun Ajaran & Semester yang aktif.',
+                'icon'      => 'fas fa-calendar-times',
+                'color'     => 'danger',
+                'btn_label' => 'GENERATE TERKUNCI',
+            ];
         }
 
         if (!$dataKelas) {
-            return ['allowed' => false, 'message' => 'Data kelas tidak terbaca.', 'icon' => 'fas fa-exclamation-triangle', 'color' => 'danger'];
+            return [
+                'allowed'   => false,
+                'title'     => 'Data Kelas Tidak Ditemukan',
+                'message'   => 'Data kelas tidak terbaca.',
+                'icon'      => 'fas fa-exclamation-triangle',
+                'color'     => 'danger',
+                'btn_label' => 'GENERATE TERKUNCI',
+            ];
         }
 
         $hasCetak = collect($dataKelas->detail)->merge($dataKelas->detail_catatan)
@@ -425,10 +467,12 @@ class MonitoringWaliController extends Controller
 
         if ($hasCetak) {
             return [
-                'allowed' => false, 
-                'message' => 'Akses Terkunci: Rapor kelas ini sudah masuk tahap CETAK.', 
-                'icon' => 'fas fa-lock', 
-                'color' => 'dark' 
+                'allowed'   => false,
+                'title'     => 'Rapor Sudah Dicetak & Terkunci',
+                'message'   => 'Akses Terkunci: Rapor kelas ini sudah masuk tahap CETAK.',
+                'icon'      => 'fas fa-lock',
+                'color'     => 'dark',
+                'btn_label' => 'SUDAH TERCETAK',
             ];
         }
 
@@ -445,34 +489,68 @@ class MonitoringWaliController extends Controller
         })->count();
 
         if ($mapelBelumSiap > 0) {
-            return ['allowed' => false, 'message' => "Terdapat $mapelBelumSiap Mapel yang nilainya belum lengkap dari Guru.", 'icon' => 'fas fa-exclamation-circle', 'color' => 'warning'];
+            return [
+                'allowed'   => false,
+                'title'     => 'Data Nilai Mapel Belum Lengkap',
+                'message'   => "Terdapat $mapelBelumSiap Mapel yang nilainya belum lengkap dari Guru. Silakan koordinasikan dengan guru mapel terkait.",
+                'icon'      => 'fas fa-exclamation-circle',
+                'color'     => 'warning',
+                'btn_label' => 'GENERATE TERKUNCI',
+            ];
         }
 
         if ($catatanBelumSiap > 0) {
-            return ['allowed' => false, 'message' => "Terdapat $catatanBelumSiap Siswa yang belum memiliki Catatan/Absensi lengkap.", 'icon' => 'fas fa-user-edit', 'color' => 'warning'];
+            return [
+                'allowed'   => false,
+                'title'     => 'Catatan & Absensi Belum Lengkap',
+                'message'   => "Terdapat $catatanBelumSiap Siswa yang belum memiliki Catatan/Absensi lengkap. Lengkapi terlebih dahulu sebelum finalisasi.",
+                'icon'      => 'fas fa-user-edit',
+                'color'     => 'warning',
+                'btn_label' => 'GENERATE TERKUNCI',
+            ];
         }
 
         $needAction = collect($dataKelas->detail)->merge($dataKelas->detail_catatan)
             ->contains(fn($item) => in_array($item['status'], ['ready', 'ready_unfinal', 'update']));
 
+        // Cek apakah wali kelas sebelumnya sudah pernah men-generate rapor (terdapat record di nilai_akhir_rapor)
+        $hasPreviousFinal = ($dataKelas->rapor_generated_count ?? 0) > 0
+            || collect($dataKelas->detail)->merge($dataKelas->detail_catatan)
+                ->contains(fn($item) => in_array($item['status'], ['final', 'update']));
+
         if ($needAction) {
-            $msg = ($mapelBelumFinalGuru > 0)
-                ? "Data Lengkap (Terdapat $mapelBelumFinalGuru Mapel belum difinalisasi Guru dan akan di-takeover otomatis). Klik Generate untuk menyimpan/memperbarui Rapor."
-                : 'Data Lengkap. Klik Generate untuk menyimpan/memperbarui Rapor.';
+            $takeoverNote = ($mapelBelumFinalGuru > 0)
+                ? " (terdapat $mapelBelumFinalGuru mapel belum difinalisasi guru dan akan di-takeover otomatis)"
+                : '';
+
+            if ($hasPreviousFinal) {
+                return [
+                    'allowed'   => true,
+                    'title'     => 'Ada Perubahan Data — Silakan Finalisasi Ulang Rapor',
+                    'message'   => "Rapor kelas ini sebelumnya sudah difinalisasi, namun terdeteksi perubahan data terbaru{$takeoverNote}. Klik GENERATE ULANG RAPOR untuk memperbarui data Ledger & Rapor.",
+                    'icon'      => 'fas fa-sync-alt',
+                    'color'     => 'warning',
+                    'btn_label' => 'GENERATE ULANG RAPOR',
+                ];
+            }
 
             return [
-                'allowed' => true, 
-                'message' => $msg, 
-                'icon' => 'fas fa-check-double', 
-                'color' => 'primary'
+                'allowed'   => true,
+                'title'     => 'Data Lengkap — Belum Difinalisasi Wali Kelas',
+                'message'   => "Seluruh data nilai dan catatan sudah lengkap, namun Anda BELUM melakukan finalisasi rapor kelas ini{$takeoverNote}. Klik GENERATE RAPOR sekarang untuk menyimpan ke Ledger & Rapor.",
+                'icon'      => 'fas fa-file-signature',
+                'color'     => 'primary',
+                'btn_label' => 'GENERATE RAPOR',
             ];
         }
 
         return [
-            'allowed' => false, 
-            'message' => 'Semua data rapor sudah berstatus FINAL. Tidak ada perubahan yang perlu digenerate.', 
-            'icon' => 'fas fa-check-circle', 
-            'color' => 'success'
+            'allowed'   => false,
+            'title'     => 'Rapor Sudah Difinalisasi (Status: FINAL)',
+            'message'   => 'Seluruh data rapor kelas ini sudah difinalisasi dan tersimpan di Ledger & Rapor. Tidak ada perubahan data baru.',
+            'icon'      => 'fas fa-check-circle',
+            'color'     => 'success',
+            'btn_label' => 'SUDAH FINAL',
         ];
     }
 
@@ -744,7 +822,6 @@ class MonitoringWaliController extends Controller
                     $status = 'proses';
                 } else {
                     if ($countFinal < $targetSiswa) {
-                        // Nilai sumatif lengkap, namun guru belum klik Simpan Finalisasi di Rekap Nilai
                         $status = 'ready_unfinal';
                     } else {
                         if (strtotime($lastRawUpdate) > strtotime($lastFinalUpdate)) {
@@ -753,7 +830,6 @@ class MonitoringWaliController extends Controller
                             if ($dbStatus == 'cetak') {
                                 $status = 'cetak';
                             } elseif ($dbStatus == 'draft') {
-                                // Nilai lengkap & guru sudah klik Simpan Finalisasi di Rekap Nilai
                                 $status = 'ready'; 
                             } else {
                                 $status = 'final';
@@ -886,14 +962,15 @@ class MonitoringWaliController extends Controller
             $persenCatatan = ($totalSiswaKelas > 0) ? round(($siswaAdaCatatan / $totalSiswaKelas) * 100) : 0;
 
             $monitoringData[] = (object) [
-                'kelas'         => $k,
-                'wali_kelas'    => $k->wali_kelas ?? '-',
-                'jml_mapel'     => $kelasMapelTotalHitung,
-                'mapel_selesai' => $kelasMapelSelesai,
-                'persen'        => $persenKelas,
-                'persen_catatan'=> $persenCatatan,
-                'detail'        => $detailMapel, 
-                'detail_catatan'=> $detailCatatan 
+                'kelas'                 => $k,
+                'wali_kelas'            => $k->wali_kelas ?? '-',
+                'jml_mapel'             => $kelasMapelTotalHitung,
+                'mapel_selesai'         => $kelasMapelSelesai,
+                'persen'                => $persenKelas,
+                'persen_catatan'        => $persenCatatan,
+                'rapor_generated_count' => $finalRaporList->count(),
+                'detail'                => $detailMapel, 
+                'detail_catatan'        => $detailCatatan 
             ];
         }
 

@@ -134,17 +134,30 @@
             @endif
             
             {{-- AREA AKSI / TRIGGER --}}
+            @php
+                $gateColor = $gate['color'] ?? 'primary';
+                $gateIcon  = $gate['icon'] ?? 'fas fa-file-signature';
+                $gateTitle = $gate['title'] ?? 'Finalisasi Data Rapor';
+                $btnLabel  = $gate['btn_label'] ?? ($gate['allowed'] ? 'GENERATE RAPOR' : 'GENERATE TERKUNCI');
+                $msgTextClass = match($gateColor) {
+                    'success' => 'text-success',
+                    'primary' => 'text-primary',
+                    'warning' => 'text-dark',
+                    'dark'    => 'text-dark',
+                    default   => 'text-danger',
+                };
+            @endphp
             <div class="row mb-4">
                 <div class="col-12">
-                    <div class="card shadow-sm border border-start-5 border-{{ $gate['color'] ?? 'primary' }}">
-                        <div class="card-body d-flex justify-content-between align-items-center p-3">
-                            <div class="pe-4">
-                                <h5 class="mb-1 text-dark font-weight-bold"><i class="fas fa-file-signature me-2 text-primary"></i> Finalisasi Data Rapor</h5>
-                                @if($gate['allowed'])
-                                    <p class="text-sm text-{{ $gate['color'] }} font-weight-bold mb-0"><i class="{{ $gate['icon'] }} me-1"></i> {{ $gate['message'] }}</p>
-                                @else
-                                    <p class="text-sm text-danger font-weight-bold mb-0"><i class="{{ $gate['icon'] }} me-1"></i> {{ $gate['message'] }}</p>
-                                @endif
+                    <div class="card shadow-sm border border-start-5 border-{{ $gateColor }}">
+                        <div class="card-body d-flex flex-column flex-md-row justify-content-between align-items-center p-3">
+                            <div class="pe-md-4 mb-3 mb-md-0">
+                                <h5 class="mb-1 text-dark font-weight-bold">
+                                    <i class="{{ $gateIcon }} me-2 text-{{ $gateColor }}"></i> {{ $gateTitle }}
+                                </h5>
+                                <p class="text-sm {{ $msgTextClass }} font-weight-bold mb-0">
+                                    {{ $gate['message'] }}
+                                </p>
                             </div>
                             <div>
                                 {{-- FORM GENERATE --}}
@@ -155,11 +168,13 @@
                                     <input type="hidden" name="semester" value="{{ $semester }}">
                                     
                                     @if($gate['allowed'])
-                                        <button type="button" onclick="prosesGenerate()" class="btn btn-{{ $gate['color'] }} bg-gradient-{{ $gate['color'] }} btn-lg mb-0 shadow-sm">
-                                            <i class="fas fa-check-double me-2"></i> GENERATE RAPOR
+                                        <button type="button" onclick="prosesGenerate()" class="btn btn-{{ $gateColor }} bg-gradient-{{ $gateColor }} btn-lg mb-0 shadow-sm text-nowrap">
+                                            <i class="fas fa-check-double me-2"></i> {{ $btnLabel }}
                                         </button>
                                     @else
-                                        <button type="button" class="btn btn-secondary btn-lg mb-0 cursor-not-allowed" disabled><i class="fas fa-lock me-2"></i> GENERATE TERKUNCI</button>
+                                        <button type="button" class="btn {{ $gateColor === 'success' ? 'btn-success opacity-8' : 'btn-secondary' }} btn-lg mb-0 cursor-not-allowed text-nowrap" disabled>
+                                            <i class="{{ $gateColor === 'success' ? 'fas fa-check-circle' : 'fas fa-lock' }} me-2"></i> {{ $btnLabel }}
+                                        </button>
                                     @endif
                                 </form>
                             </div>
@@ -319,7 +334,7 @@
 
 {{-- OVERLAY LOADING (DI LUAR MAIN) --}}
 <div id="loadingOverlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.7); justify-content: center; align-items: center; color: white; font-size: 1.5rem; z-index: 999999;">
-    <div class="d-flex flex-column align-items-center">
+    <div class="d-flex flex-column align-items: center">
         <div class="spinner-border text-light mb-3" style="width: 3rem; height: 3rem;" role="status"></div> 
         <span>Sedang memproses...</span>
     </div>
