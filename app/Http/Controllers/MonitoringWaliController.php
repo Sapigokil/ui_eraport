@@ -436,6 +436,10 @@ class MonitoringWaliController extends Controller
             return in_array($m['status'], ['kosong', 'proses']);
         })->count();
 
+        $mapelBelumFinalGuru = collect($dataKelas->detail)->filter(function($m){
+            return $m['status'] == 'ready_unfinal';
+        })->count();
+
         $catatanBelumSiap = collect($dataKelas->detail_catatan)->filter(function($c){
             return in_array($c['status'], ['kosong', 'proses']);
         })->count();
@@ -449,12 +453,16 @@ class MonitoringWaliController extends Controller
         }
 
         $needAction = collect($dataKelas->detail)->merge($dataKelas->detail_catatan)
-            ->contains(fn($item) => in_array($item['status'], ['ready', 'update']));
+            ->contains(fn($item) => in_array($item['status'], ['ready', 'ready_unfinal', 'update']));
 
         if ($needAction) {
+            $msg = ($mapelBelumFinalGuru > 0)
+                ? "Data Lengkap (Terdapat $mapelBelumFinalGuru Mapel belum difinalisasi Guru dan akan di-takeover otomatis). Klik Generate untuk menyimpan/memperbarui Rapor."
+                : 'Data Lengkap. Klik Generate untuk menyimpan/memperbarui Rapor.';
+
             return [
                 'allowed' => true, 
-                'message' => 'Data Lengkap. Klik Generate untuk menyimpan/memperbarui Rapor.', 
+                'message' => $msg, 
                 'icon' => 'fas fa-check-double', 
                 'color' => 'primary'
             ];
@@ -736,7 +744,8 @@ class MonitoringWaliController extends Controller
                     $status = 'proses';
                 } else {
                     if ($countFinal < $targetSiswa) {
-                        $status = 'ready';
+                        // Nilai sumatif lengkap, namun guru belum klik Simpan Finalisasi di Rekap Nilai
+                        $status = 'ready_unfinal';
                     } else {
                         if (strtotime($lastRawUpdate) > strtotime($lastFinalUpdate)) {
                             $status = 'update';
@@ -744,6 +753,7 @@ class MonitoringWaliController extends Controller
                             if ($dbStatus == 'cetak') {
                                 $status = 'cetak';
                             } elseif ($dbStatus == 'draft') {
+                                // Nilai lengkap & guru sudah klik Simpan Finalisasi di Rekap Nilai
                                 $status = 'ready'; 
                             } else {
                                 $status = 'final';
@@ -752,7 +762,7 @@ class MonitoringWaliController extends Controller
                     }
                 }
 
-                if (in_array($status, ['final', 'update', 'ready', 'cetak'])) {
+                if (in_array($status, ['final', 'update', 'ready', 'ready_unfinal', 'cetak'])) {
                     $kelasMapelSelesai++;
                     if (in_array($status, ['final', 'cetak'])) $stats['mapel_final']++;
                 }
