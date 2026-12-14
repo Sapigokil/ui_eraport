@@ -220,7 +220,9 @@
                                                         @elseif($m['status'] == 'update') 
                                                             <span class="badge badge-sm bg-gradient-warning text-dark"><i class="fas fa-exclamation-triangle me-1"></i> UPDATE</span>
                                                         @elseif($m['status'] == 'ready') 
-                                                            <span class="badge badge-sm bg-gradient-info"><i class="fas fa-paper-plane me-1"></i> SIAP (DRAFT)</span>
+                                                            <span class="badge badge-sm bg-gradient-info" title="Nilai lengkap dan guru sudah melakukan Simpan Finalisasi di Rekap Nilai"><i class="fas fa-check-circle me-1"></i> SIAP</span>
+                                                        @elseif($m['status'] == 'ready_unfinal') 
+                                                            <span class="badge badge-sm bg-warning-soft border border-warning" title="Nilai sudah lengkap namun guru belum menekan Simpan Finalisasi di Rekap Nilai"><i class="fas fa-hourglass-half me-1"></i> SIAP (BELUM FINAL)</span>
                                                         @elseif($m['status'] == 'proses') 
                                                             <span class="badge badge-sm bg-gradient-secondary"><i class="fas fa-spinner fa-spin me-1"></i> PROSES</span>
                                                         @else 
@@ -292,7 +294,7 @@
                                                         @elseif($cat['status'] == 'update') 
                                                             <span class="badge badge-sm bg-gradient-warning text-dark"><i class="fas fa-exclamation-triangle me-1"></i> UPDATE</span>
                                                         @elseif($cat['status'] == 'ready') 
-                                                            <span class="badge badge-sm bg-gradient-info"><i class="fas fa-paper-plane me-1"></i> SIAP (DRAFT)</span>
+                                                            <span class="badge badge-sm bg-gradient-info"><i class="fas fa-check-circle me-1"></i> SIAP</span>
                                                         @elseif($cat['status'] == 'proses') 
                                                             <span class="badge badge-sm bg-gradient-secondary"><i class="fas fa-spinner fa-spin me-1"></i> PROSES</span>
                                                         @else 
