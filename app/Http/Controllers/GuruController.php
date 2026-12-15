@@ -141,7 +141,7 @@ class GuruController extends Controller
     }
 
     /**
-     * Perbarui data guru tertentu di database dan sinkronkan ke tabel users.
+     * Perbarui data guru tertentu di database dan sinkronkan ke tabel users serta kelas.
      */
     public function update(Request $request, $id)
     {
@@ -173,7 +173,7 @@ class GuruController extends Controller
         DB::beginTransaction();
 
         try {
-            // A. Update Model Guru (event updated di Guru.php ikut menyinkronkan users.name)
+            // A. Update Model Guru (event updated di Guru.php ikut menyinkronkan users.name & kelas.wali_kelas)
             $guruData = $request->only([
                 'nama_guru', 'nip', 'nuptk', 'jenis_kelamin', 'jenis_ptk', 'role', 'status'
             ]);
@@ -217,8 +217,15 @@ class GuruController extends Controller
                 $userAkun->update($userUpdateData);
             }
 
+            // D. Fallback sinkronisasi langsung ke Tabel Kelas (wali_kelas)
+            $namaGuruTerbaru = trim((string) $guru->nama_guru);
+            if ($namaGuruTerbaru !== '') {
+                Kelas::where('id_guru', $guru->id_guru)
+                    ->update(['wali_kelas' => $namaGuruTerbaru]);
+            }
+
             DB::commit();
-            return redirect()->route('master.guru.index')->with('success', 'Data Guru, detailnya, dan akun pengguna berhasil diperbarui!');
+            return redirect()->route('master.guru.index')->with('success', 'Data Guru, detailnya, data wali kelas, dan akun pengguna berhasil diperbarui!');
         
         } catch (\Exception $e) {
             DB::rollBack();
@@ -647,6 +654,9 @@ class GuruController extends Controller
                 if ($action === 'UPDATE') {
                     User::where('id_guru', $guru->id_guru)->update([
                         'name' => $namaGuru,
+                    ]);
+                    Kelas::where('id_guru', $guru->id_guru)->update([
+                        'wali_kelas' => $namaGuru,
                     ]);
                     $countUpdate++;
                 }
