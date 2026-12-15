@@ -24,8 +24,8 @@ class Guru extends Model
     ];
 
     /**
-     * Model lifecycle events: otomatis sinkronkan nama_guru ke tabel users (name)
-     * dan tabel kelas (wali_kelas) setiap kali atribut nama_guru berubah melalui Eloquent.
+     * Model lifecycle events: otomatis sinkronkan nama_guru ke tabel users (name),
+     * kelas (wali_kelas), dan pkl_gurusiswa (nama_guru) setiap kali nama_guru berubah.
      */
     protected static function booted(): void
     {
@@ -44,6 +44,13 @@ class Guru extends Model
                               ->orWhere('wali_kelas', '!=', $namaBaru);
                         })
                         ->update(['wali_kelas' => $namaBaru]);
+
+                    PklGuruSiswa::where('id_guru', $guru->id_guru)
+                        ->where(function ($q) use ($namaBaru) {
+                            $q->whereNull('nama_guru')
+                              ->orWhere('nama_guru', '!=', $namaBaru);
+                        })
+                        ->update(['nama_guru' => $namaBaru]);
                 }
             }
         });

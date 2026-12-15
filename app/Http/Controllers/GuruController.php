@@ -8,6 +8,7 @@ use App\Models\DetailGuru;
 use App\Models\Pembelajaran;
 use App\Models\Kelas;
 use App\Models\MataPelajaran;
+use App\Models\PklGuruSiswa;
 use App\Models\User;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\DB;
@@ -141,7 +142,7 @@ class GuruController extends Controller
     }
 
     /**
-     * Perbarui data guru tertentu di database dan sinkronkan ke tabel users serta kelas.
+     * Perbarui data guru tertentu di database dan sinkronkan ke tabel users, kelas, serta pkl_gurusiswa.
      */
     public function update(Request $request, $id)
     {
@@ -173,7 +174,7 @@ class GuruController extends Controller
         DB::beginTransaction();
 
         try {
-            // A. Update Model Guru (event updated di Guru.php ikut menyinkronkan users.name & kelas.wali_kelas)
+            // A. Update Model Guru (event updated di Guru.php ikut menyinkronkan users, kelas, & pkl_gurusiswa)
             $guruData = $request->only([
                 'nama_guru', 'nip', 'nuptk', 'jenis_kelamin', 'jenis_ptk', 'role', 'status'
             ]);
@@ -217,15 +218,18 @@ class GuruController extends Controller
                 $userAkun->update($userUpdateData);
             }
 
-            // D. Fallback sinkronisasi langsung ke Tabel Kelas (wali_kelas)
+            // D. Fallback sinkronisasi langsung ke Tabel Kelas (wali_kelas) & PKL (pkl_gurusiswa.nama_guru)
             $namaGuruTerbaru = trim((string) $guru->nama_guru);
             if ($namaGuruTerbaru !== '') {
                 Kelas::where('id_guru', $guru->id_guru)
                     ->update(['wali_kelas' => $namaGuruTerbaru]);
+
+                PklGuruSiswa::where('id_guru', $guru->id_guru)
+                    ->update(['nama_guru' => $namaGuruTerbaru]);
             }
 
             DB::commit();
-            return redirect()->route('master.guru.index')->with('success', 'Data Guru, detailnya, data wali kelas, dan akun pengguna berhasil diperbarui!');
+            return redirect()->route('master.guru.index')->with('success', 'Data Guru, detailnya, data wali kelas, pembimbing PKL, dan akun pengguna berhasil diperbarui!');
         
         } catch (\Exception $e) {
             DB::rollBack();
@@ -657,6 +661,9 @@ class GuruController extends Controller
                     ]);
                     Kelas::where('id_guru', $guru->id_guru)->update([
                         'wali_kelas' => $namaGuru,
+                    ]);
+                    PklGuruSiswa::where('id_guru', $guru->id_guru)->update([
+                        'nama_guru' => $namaGuru,
                     ]);
                     $countUpdate++;
                 }
