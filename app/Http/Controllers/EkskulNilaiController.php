@@ -56,6 +56,29 @@ class EkskulNilaiController extends Controller
             : $tahunSekarang . '/' . ($tahunSekarang + 1);
     }
 
+    /**
+     * Hapus nilai ekskul periode berjalan bagi siswa yang dikeluarkan dari daftar peserta
+     */
+    private function hapusNilaiPesertaDikeluarkan(int $id_ekskul, array $removedSiswaIds): void
+    {
+        if (empty($removedSiswaIds)) {
+            return;
+        }
+
+        $activeSeason = Season::where('is_active', 1)->first();
+        $taAktif      = $activeSeason ? trim($activeSeason->tahun_ajaran) : $this->resolveTahunAjaranAktif();
+
+        $query = NilaiEkskul::where('id_ekskul', $id_ekskul)
+            ->where('tahun_ajaran', $taAktif)
+            ->whereIn('id_siswa', $removedSiswaIds);
+
+        if ($activeSeason && !empty($activeSeason->semester)) {
+            $query->where('semester', (int) $activeSeason->semester);
+        }
+
+        $query->delete();
+    }
+
     // ========================================================================
     // FITUR 1: KELOLA PESERTA EKSKUL (Menautkan Siswa ke Ekskul)
     // ========================================================================
@@ -157,18 +180,24 @@ class EkskulNilaiController extends Controller
         ]);
 
         $id_kelas = $request->id_kelas_filter;
-        $submitted_ids = $request->input('siswa_ids', []);
+        $submitted_ids = array_map('intval', $request->input('siswa_ids', []));
 
         DB::beginTransaction();
         try {
             $all_siswa_in_class = Siswa::where('id_kelas', $id_kelas)
                 ->where('status', 'aktif')
                 ->pluck('id_siswa')
+                ->map(fn($id) => (int) $id)
                 ->toArray();
+
+            $removed_ids = array_values(array_diff($all_siswa_in_class, $submitted_ids));
 
             EkskulSiswa::where('id_ekskul', $id_ekskul)
                 ->whereIn('id_siswa', $all_siswa_in_class)
                 ->delete();
+
+            // Bersihkan nilai ekskul periode berjalan bagi siswa yang dikeluarkan dari daftar peserta
+            $this->hapusNilaiPesertaDikeluarkan((int) $id_ekskul, $removed_ids);
 
             $data_insert = [];
             foreach ($submitted_ids as $id_siswa) {
@@ -262,9 +291,19 @@ class EkskulNilaiController extends Controller
                         $q->where('siswa.status', 'aktif');
                     }
                 },
-                'nilai as sudah_dinilai' => function ($q) use ($semesterInt, $tahunAjaran) {
+                'nilai as sudah_dinilai' => function ($q) use ($semesterInt, $tahunAjaran, $isTahunAktif) {
                     $q->where('semester', $semesterInt)
                       ->where('tahun_ajaran', $tahunAjaran);
+
+                    if ($isTahunAktif) {
+                        $q->whereIn('id_siswa', function ($sub) {
+                            $sub->select('ekskul_siswa.id_siswa')
+                                ->from('ekskul_siswa')
+                                ->join('siswa', 'ekskul_siswa.id_siswa', '=', 'siswa.id_siswa')
+                                ->whereColumn('ekskul_siswa.id_ekskul', 'nilai_ekskul.id_ekskul')
+                                ->where('siswa.status', 'aktif');
+                        });
+                    }
                 }
             ]);
 
@@ -325,6 +364,10 @@ class EkskulNilaiController extends Controller
                 ->orderBy('kelas.nama_kelas', 'asc')
                 ->orderBy('siswa.nama_siswa', 'asc')
                 ->get();
+
+            // Hanya hitung dan tampilkan nilai milik siswa yang masih terdaftar aktif di ekskul
+            $validPesertaIds = $siswa->pluck('id_siswa')->all();
+            $existing_nilai  = $existing_nilai->only($validPesertaIds);
         } else {
             // Tahun ajaran lampau: gabungkan peserta dari arsip nilai_ekskul & ekskul_siswa (termasuk alumni/naik kelas)
             $pesertaAktifIds = EkskulSiswa::where('id_ekskul', $id_ekskul)->pluck('id_siswa');
@@ -437,18 +480,58 @@ class EkskulNilaiController extends Controller
             'bulk_json_data' => 'required',
         ]);
 
-        $semesterInt = $this->mapSemesterToInt($request->semester);
+        $taAktif      = $this->resolveTahunAjaranAktif();
+        $tahunAjaran  = trim($request->tahun_ajaran);
+        $isTahunAktif = ($tahunAjaran === $taAktif);
+        $semesterInt  = $this->mapSemesterToInt($request->semester);
 
         $dataPeserta = json_decode($request->bulk_json_data, true);
 
-        if (empty($dataPeserta)) {
-            return back()->with('error', 'Tidak ada data siswa yang dikirim.');
+        if (!is_array($dataPeserta)) {
+            return back()->with('error', 'Format data peserta tidak valid.');
         }
 
         DB::beginTransaction();
         try {
+            $validPesertaIds = null;
+
+            if ($isTahunAktif) {
+                $validPesertaIds = EkskulSiswa::where('ekskul_siswa.id_ekskul', $request->id_ekskul)
+                    ->join('siswa', 'ekskul_siswa.id_siswa', '=', 'siswa.id_siswa')
+                    ->where('siswa.status', 'aktif')
+                    ->pluck('ekskul_siswa.id_siswa')
+                    ->map(fn($id) => (int) $id)
+                    ->toArray();
+
+                // Hapus nilai ekskul milik siswa yang sudah tidak terdaftar di list peserta ekskul ini
+                $cleanupQuery = NilaiEkskul::where('id_ekskul', $request->id_ekskul)
+                    ->where('semester', $semesterInt)
+                    ->where('tahun_ajaran', $tahunAjaran);
+
+                if (!empty($validPesertaIds)) {
+                    $cleanupQuery->whereNotIn('id_siswa', $validPesertaIds);
+                }
+
+                $cleanupQuery->delete();
+            }
+
+            if (empty($dataPeserta)) {
+                DB::commit();
+                return back()->with('success', 'Data nilai ekskul berhasil disinkronkan.');
+            }
+
+            $savedCount = 0;
             foreach ($dataPeserta as $item) {
-                $idSiswa         = $item['id_siswa'];
+                $idSiswa = (int) ($item['id_siswa'] ?? 0);
+                if ($idSiswa <= 0) {
+                    continue;
+                }
+
+                // Pastikan pada tahun berjalan hanya menyimpan siswa yang ada di daftar peserta ekskul
+                if ($validPesertaIds !== null && !in_array($idSiswa, $validPesertaIds, true)) {
+                    continue;
+                }
+
                 $predikat        = $item['predikat'] ?? null;
                 $keterangan      = $item['keterangan'] ?? null;
                 $idKelasSnapshot = $item['id_kelas'] ?? null;
@@ -458,7 +541,7 @@ class EkskulNilaiController extends Controller
                         'id_ekskul'    => $request->id_ekskul,
                         'id_siswa'     => $idSiswa,
                         'semester'     => $semesterInt,
-                        'tahun_ajaran' => $request->tahun_ajaran,
+                        'tahun_ajaran' => $tahunAjaran,
                     ],
                     [
                         'id_kelas'   => $idKelasSnapshot,
@@ -467,10 +550,11 @@ class EkskulNilaiController extends Controller
                         'updated_at' => now(),
                     ]
                 );
+                $savedCount++;
             }
 
             DB::commit();
-            return back()->with('success', 'Data nilai (' . count($dataPeserta) . ' siswa) berhasil disimpan!');
+            return back()->with('success', 'Data nilai (' . $savedCount . ' siswa) berhasil disimpan dan disinkronkan!');
 
         } catch (\Exception $e) {
             DB::rollBack();

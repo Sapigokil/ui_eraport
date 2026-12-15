@@ -6,12 +6,38 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use App\Models\Ekskul;
 use App\Models\EkskulSiswa;
+use App\Models\NilaiEkskul;
+use App\Models\Season;
 use App\Models\Siswa;
 use App\Models\Kelas; 
 use Illuminate\Support\Facades\DB;
 
 class PesertaEkskulController extends Controller
 {
+    private function hapusNilaiPesertaDikeluarkan(int $id_ekskul, array $removedSiswaIds): void
+    {
+        if (empty($removedSiswaIds)) {
+            return;
+        }
+
+        $activeSeason = Season::where('is_active', 1)->first();
+        if ($activeSeason) {
+            $taAktif  = trim($activeSeason->tahun_ajaran);
+            $smtAktif = (int) $activeSeason->semester;
+        } else {
+            $tahunSekarang = date('Y');
+            $bulanSekarang = date('n');
+            $taAktif  = ($bulanSekarang < 7) ? ($tahunSekarang - 1) . '/' . $tahunSekarang : $tahunSekarang . '/' . ($tahunSekarang + 1);
+            $smtAktif = ($bulanSekarang >= 7) ? 1 : 2;
+        }
+
+        NilaiEkskul::where('id_ekskul', $id_ekskul)
+            ->where('tahun_ajaran', $taAktif)
+            ->where('semester', $smtAktif)
+            ->whereIn('id_siswa', $removedSiswaIds)
+            ->delete();
+    }
+
     // === 1. Tampilkan Daftar Peserta Ekskul (Index Agregat) ===
     public function index(Request $request)
     {
@@ -142,56 +168,45 @@ class PesertaEkskulController extends Controller
         return redirect()->route('master.ekskul.siswa.index')->with('success', $message);
     }
     
-    // === 4. Tampilkan Form Edit Peserta Ekskul (Dipindahkan dari EkskulController lama) ===
+    // === 4. Tampilkan Form Edit Peserta Ekskul ===
     public function edit(Request $request, $id_ekskul) 
     {
-        // 🛑 BARU: Ambil ID Kelas dari query parameter yang dikirim dari Index
         $preselected_id_kelas = $request->query('filter_kelas');
         
-        // 1. Ambil data Ekskul yang diedit
         $ekskul_edit = Ekskul::with('guru')->findOrFail($id_ekskul);
-        
-        // 2. Ambil semua Kelas
         $kelas = Kelas::orderBy('nama_kelas')->get();
         
-        // 3. Ambil semua Siswa Aktif
         $siswas = Siswa::select('id_siswa', 'nama_siswa', 'id_kelas')
                        ->where('status', 'aktif')
                        ->with('kelas:id_kelas,nama_kelas') 
                        ->orderBy('nama_siswa')
                        ->get();
 
-        // 4. Ambil ID siswa yang sudah terdaftar di ekskul ini
         $terdaftar_ids = EkskulSiswa::where('id_ekskul', $id_ekskul)
                                     ->pluck('id_siswa')
                                     ->toArray();
 
-        // Kita tidak lagi menggunakan $siswa_ekskul_edit
         return view('ekskul.siswa_edit', compact(
-            'ekskul_edit', // Ekskul yang sedang diedit
+            'ekskul_edit',
             'kelas', 
             'siswas',
-            'preselected_id_kelas', // ID Kelas yang dipilih sebelumnya
-            'terdaftar_ids' // Daftar ID siswa yang sudah tercentang
+            'preselected_id_kelas',
+            'terdaftar_ids'
         ));
     }
 
-    // === 5. Update Peserta Ekskul (Dipindahkan dari EkskulController lama) ===
-    public function update(Request $request, $id_ekskul) // Parameter harus $id_ekskul
+    // === 5. Update Peserta Ekskul ===
+    public function update(Request $request, $id_ekskul)
     {
-        // 1. Validasi Input Dasar
         $validatedData = $request->validate([
             'siswa_ids' => 'nullable|array', 
             'siswa_ids.*' => 'exists:siswa,id_siswa', 
         ], [
-            // Opsional: Pesan error kustom
             'siswa_ids.array' => 'Daftar siswa tidak valid.',
         ]);
         
-        // 2. Ambil Model Ekskul
         $ekskul = Ekskul::findOrFail($id_ekskul);
         
-        // 3. Bersihkan array dari nilai kosong dan pastikan hanya siswa aktif
         $submitted_siswa_ids = array_filter($validatedData['siswa_ids'] ?? []);
         $valid_active_ids = Siswa::whereIn('id_siswa', $submitted_siswa_ids)
                                  ->where('status', 'aktif')
@@ -207,10 +222,13 @@ class PesertaEkskulController extends Controller
 
         $final_sync_ids = array_unique(array_merge($valid_active_ids, $non_active_existing_ids));
 
-        // 4. Sinkronisasi Data
         $result = $ekskul->peserta()->sync($final_sync_ids);
 
-        // 5. Notifikasi dan Pengalihan
+        // Hapus nilai ekskul periode berjalan bagi peserta yang dilepas dari ekskul
+        if (!empty($result['detached'])) {
+            $this->hapusNilaiPesertaDikeluarkan((int) $id_ekskul, $result['detached']);
+        }
+
         $count_added = count($result['attached']);
         $count_removed = count($result['detached']);
         $total_changed = $count_added + $count_removed;
@@ -226,9 +244,13 @@ class PesertaEkskulController extends Controller
     // === 6. Hapus Peserta Ekskul ===
     public function destroy($id_ekskul_siswa)
     {
-        $data = EkskulSiswa::findOrFail($id_ekskul_siswa); 
-        $data->delete();
+        $data = EkskulSiswa::findOrFail($id_ekskul_siswa);
+        $idEkskul = (int) $data->id_ekskul;
+        $idSiswa  = (int) $data->id_siswa;
 
-        return redirect()->route('master.ekskul.siswa.index')->with('success', 'Peserta ekstrakurikuler berhasil dihapus.');
+        $data->delete();
+        $this->hapusNilaiPesertaDikeluarkan($idEkskul, [$idSiswa]);
+
+        return redirect()->route('master.ekskul.siswa.index')->with('success', 'Peserta ekstrakurikuler dan nilai periode aktifnya berhasil dihapus.');
     }
 }
